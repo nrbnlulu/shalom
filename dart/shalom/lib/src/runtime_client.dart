@@ -51,7 +51,8 @@ rs_runtime.ObservedRefInput observedRefInputFromShalomValue(
 /// [BigInt]s.
 ///
 /// - [gcInterval] controls how often the runtime sweeps the
-///   normalized cache for unreferenced entries (defaults to 2 seconds).
+///   normalized cache for unreferenced entries (must be positive; defaults
+///   to 2 seconds).
 /// - [retentionGrace] keeps a cache entry alive for a bit after its last
 ///   subscriber unsubscribes (e.g. during a widget rebuild or screen
 ///   transition) instead of evicting it on the very next GC sweep. Defaults

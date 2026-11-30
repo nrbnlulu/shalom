@@ -24,8 +24,9 @@ _TestData _tdJson(ShalomJsonValue value) => _TestData(_json(value));
 
 class _MockLink extends GraphQLLink {
   final Queue<GraphQLResponse<GraphQLLinkPayload>> _queue;
+  final void Function()? onRequest;
 
-  _MockLink(List<GraphQLResponse<JsonObject>> responses)
+  _MockLink(List<GraphQLResponse<JsonObject>> responses, {this.onRequest})
     : _queue = Queue.from(responses.map(_rawResponse));
 
   @override
@@ -33,6 +34,7 @@ class _MockLink extends GraphQLLink {
     required Request request,
     HeadersType? headers,
   }) {
+    onRequest?.call();
     if (_queue.isEmpty) {
       throw StateError(
         '_MockLink: no more responses queued for ${request.opName}',
@@ -230,10 +232,16 @@ void main() {
   });
 
   test('observed query refetches on a timer', () async {
-    final client = _makeClient([
-      GraphQLData(data: {'version': 'v1'}),
-      GraphQLData(data: {'version': 'v2'}),
-    ]);
+    const interval = Duration(milliseconds: 30);
+    final clock = Stopwatch()..start();
+    final requestTimes = <Duration>[];
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      link: _MockLink([
+        GraphQLData(data: {'version': 'v1'}),
+        GraphQLData(data: {'version': 'v2'}),
+      ], onRequest: () => requestTimes.add(clock.elapsed)),
+    );
     addTearDown(client.dispose);
     client.registerOperation(document: 'query Version @observe { version }');
 
@@ -241,13 +249,15 @@ void main() {
         .request<_TestData>(
           name: 'Version',
           decoder: _tdJson,
-          autoRefetch: const Duration(milliseconds: 30),
+          autoRefetch: interval,
         )
         .take(2)
         .map((response) => _expectData(response)['version'])
         .toList();
 
     expect(results, ['v1', 'v2']);
+    expect(requestTimes, hasLength(2));
+    expect(requestTimes[1] - requestTimes[0], greaterThanOrEqualTo(interval));
   });
 
   test('background garbage collection evicts unobserved entities', () async {

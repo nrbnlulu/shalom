@@ -30,8 +30,8 @@ pub struct ObservedRefInput {
 /// Dart-facing runtime configuration.
 #[frb]
 pub struct RuntimeConfigInput {
-    /// How often (in milliseconds) the background thread sweeps the cache for
-    /// unreferenced entries. Defaults to 2000ms if not set.
+    /// How often (in milliseconds) the background task sweeps the cache for
+    /// unreferenced entries. Must be positive; defaults to 2000ms if not set.
     pub gc_interval_ms: Option<u64>,
     /// How long (in milliseconds) a cache key is kept alive via a "fake"
     /// subscriber after its last real subscriber unsubscribes, before it

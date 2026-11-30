@@ -35,7 +35,7 @@ use crate::selection::{field_cache_key, field_path_segment, resolve_object_selec
 /// Runtime tuning knobs, configurable from Dart via `RuntimeConfigInput`.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
-    /// How often the background sweep removes unreferenced cache entries.
+    /// How often the background sweep removes unreferenced cache entries. Must be nonzero.
     pub gc_interval: Duration,
     /// How long a cache key is kept alive (via a "fake" subscriber) after its
     /// last real subscriber unsubscribes, before it becomes eligible for GC.
@@ -347,6 +347,7 @@ impl ShalomRuntime {
         fragments: Vec<String>,
         config: RuntimeConfig,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(!config.gc_interval.is_zero(), "gc_interval must be nonzero");
         let schema_ctx = parse_schema(schema_sdl)?;
         let shalom_config = ShalomConfig::default();
         let global_ctx = shalom_core::context::ShalomGlobalContext::new(
