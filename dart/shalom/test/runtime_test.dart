@@ -229,6 +229,61 @@ void main() {
     await client.dispose();
   });
 
+  test('observed query refetches on a timer', () async {
+    final client = _makeClient([
+      GraphQLData(data: {'version': 'v1'}),
+      GraphQLData(data: {'version': 'v2'}),
+    ]);
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Version @observe { version }');
+
+    final results = await client
+        .request<_TestData>(
+          name: 'Version',
+          decoder: _tdJson,
+          autoRefetch: const Duration(milliseconds: 30),
+        )
+        .take(2)
+        .map((response) => _expectData(response)['version'])
+        .toList();
+
+    expect(results, ['v1', 'v2']);
+  });
+
+  test('background garbage collection evicts unobserved entities', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      config: runtimeConfig(
+        gcInterval: const Duration(milliseconds: 20),
+        retentionGrace: const Duration(milliseconds: 100),
+      ),
+      link: _MockLink([
+        GraphQLData(
+          data: {
+            'user': {'id': '1', 'name': 'Alice'},
+          },
+        ),
+      ]),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(
+      document: 'query GetUser @observe { user(id: "1") { id name } }',
+    );
+
+    final response = await client
+        .request<_TestData>(name: 'GetUser', decoder: _tdJson)
+        .first;
+    expect(response, isA<GraphQLData<_TestData>>());
+    expect(await client.getCacheKeys(), contains('User:1'));
+
+    final deadline = Stopwatch()..start();
+    while (deadline.elapsed < const Duration(seconds: 3)) {
+      if (!(await client.getCacheKeys()).contains('User:1')) return;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    fail('User:1 was not collected after the last observer unsubscribed');
+  });
+
   test(
     'immediate request cancellation does not leave active observer',
     () async {

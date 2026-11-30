@@ -29,6 +29,8 @@ dart pub add shalom_flutter
 dart pub add shalom_annotations
 ```
 
+For Flutter web and Dart browser apps, see [Web setup](docs/installation.md#web-setup).
+
 ### Benchmarks
 
 Rust cache benchmarks run on [CodSpeed](https://app.codspeed.io/) for pushes to

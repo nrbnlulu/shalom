@@ -312,7 +312,8 @@ pub struct RuntimeHandle {
 // ---------------------------------------------------------------------------
 
 #[flutter_rust_bridge::frb(init)]
-pub fn init_app() {
+pub async fn init_app() {
+    // An async initializer runs on the browser event loop without an FRB worker.
     flutter_rust_bridge::setup_default_user_utils();
 }
 

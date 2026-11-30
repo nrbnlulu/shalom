@@ -85,6 +85,25 @@ jobs:
               if: runner.os == 'Linux'
               run: task lint
 
+    browser:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: wasm32-unknown-unknown
+            - uses: flutter-actions/setup-flutter@v4
+              with:
+                  channel: stable
+            - uses: arduino/setup-task@v2
+              with:
+                  version: 3.x
+                  repo-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Install wasm-bindgen CLI matching Cargo.lock
+              run: cargo install wasm-bindgen-cli --locked --version 0.2.118 -j 2
+            - name: Test Shalom in Chrome
+              run: task test:web
+
     gif-search-example:
         runs-on: ubuntu-latest
         steps:

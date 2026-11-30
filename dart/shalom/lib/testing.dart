@@ -2,4 +2,6 @@
 /// (non-Flutter) environments.
 library;
 
-export 'src/native_lib_resolver.dart' show resolveNativeLibPath;
+export 'src/native_lib_resolver.dart'
+    if (dart.library.js_interop) 'src/native_lib_resolver_web.dart'
+    show resolveNativeLibPath;
