@@ -30,8 +30,8 @@ pub struct ObservedRefInput {
 /// Dart-facing runtime configuration.
 #[frb]
 pub struct RuntimeConfigInput {
-    /// How often (in milliseconds) the background thread sweeps the cache for
-    /// unreferenced entries. Defaults to 2000ms if not set.
+    /// How often (in milliseconds) the background task sweeps the cache for
+    /// unreferenced entries. Must be positive; defaults to 2000ms if not set.
     pub gc_interval_ms: Option<u64>,
     /// How long (in milliseconds) a cache key is kept alive via a "fake"
     /// subscriber after its last real subscriber unsubscribes, before it
@@ -312,7 +312,8 @@ pub struct RuntimeHandle {
 // ---------------------------------------------------------------------------
 
 #[flutter_rust_bridge::frb(init)]
-pub fn init_app() {
+pub async fn init_app() {
+    // An async initializer runs on the browser event loop without an FRB worker.
     flutter_rust_bridge::setup_default_user_utils();
 }
 

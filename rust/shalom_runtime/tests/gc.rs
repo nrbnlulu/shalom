@@ -9,7 +9,27 @@ use shalom_core::operation::context::SharedOpCtx;
 use shalom_core::shalom_config::ShalomConfig;
 use shalom_runtime::cache::{CacheLocator, CacheRecord, CacheValue, NormalizedCache};
 use shalom_runtime::gc::{SubscriptionTracker, collect_garbage};
-use shalom_runtime::{ExecutionPolicy, ShalomRuntime};
+use shalom_runtime::{ExecutionPolicy, RuntimeConfig, ShalomRuntime};
+
+#[test]
+fn runtime_rejects_zero_gc_interval() {
+    let result = ShalomRuntime::init(
+        "type Query { version: String }",
+        Vec::new(),
+        RuntimeConfig {
+            gc_interval: Duration::ZERO,
+            ..RuntimeConfig::default()
+        },
+    );
+
+    assert_eq!(
+        result
+            .err()
+            .expect("zero GC interval should fail")
+            .to_string(),
+        "gc_interval must be nonzero"
+    );
+}
 
 fn make_entity(name: &str) -> CacheRecord {
     let mut record = CacheRecord::new();

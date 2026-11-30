@@ -24,8 +24,9 @@ _TestData _tdJson(ShalomJsonValue value) => _TestData(_json(value));
 
 class _MockLink extends GraphQLLink {
   final Queue<GraphQLResponse<GraphQLLinkPayload>> _queue;
+  final void Function()? onRequest;
 
-  _MockLink(List<GraphQLResponse<JsonObject>> responses)
+  _MockLink(List<GraphQLResponse<JsonObject>> responses, {this.onRequest})
     : _queue = Queue.from(responses.map(_rawResponse));
 
   @override
@@ -33,6 +34,7 @@ class _MockLink extends GraphQLLink {
     required Request request,
     HeadersType? headers,
   }) {
+    onRequest?.call();
     if (_queue.isEmpty) {
       throw StateError(
         '_MockLink: no more responses queued for ${request.opName}',
@@ -227,6 +229,69 @@ void main() {
   test('runtime initialises without error', () async {
     final client = _makeClient([]);
     await client.dispose();
+  });
+
+  test('observed query refetches on a timer', () async {
+    const interval = Duration(milliseconds: 30);
+    final clock = Stopwatch()..start();
+    final requestTimes = <Duration>[];
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      link: _MockLink([
+        GraphQLData(data: {'version': 'v1'}),
+        GraphQLData(data: {'version': 'v2'}),
+      ], onRequest: () => requestTimes.add(clock.elapsed)),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Version @observe { version }');
+
+    final results = await client
+        .request<_TestData>(
+          name: 'Version',
+          decoder: _tdJson,
+          autoRefetch: interval,
+        )
+        .take(2)
+        .map((response) => _expectData(response)['version'])
+        .toList();
+
+    expect(results, ['v1', 'v2']);
+    expect(requestTimes, hasLength(2));
+    expect(requestTimes[1] - requestTimes[0], greaterThanOrEqualTo(interval));
+  });
+
+  test('background garbage collection evicts unobserved entities', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      config: runtimeConfig(
+        gcInterval: const Duration(milliseconds: 20),
+        retentionGrace: const Duration(milliseconds: 100),
+      ),
+      link: _MockLink([
+        GraphQLData(
+          data: {
+            'user': {'id': '1', 'name': 'Alice'},
+          },
+        ),
+      ]),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(
+      document: 'query GetUser @observe { user(id: "1") { id name } }',
+    );
+
+    final response = await client
+        .request<_TestData>(name: 'GetUser', decoder: _tdJson)
+        .first;
+    expect(response, isA<GraphQLData<_TestData>>());
+    expect(await client.getCacheKeys(), contains('User:1'));
+
+    final deadline = Stopwatch()..start();
+    while (deadline.elapsed < const Duration(seconds: 3)) {
+      if (!(await client.getCacheKeys()).contains('User:1')) return;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    fail('User:1 was not collected after the last observer unsubscribed');
   });
 
   test(

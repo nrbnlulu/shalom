@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -17,6 +17,7 @@ use shalom_core::operation::context::{ExecutableContext, SharedOpCtx};
 use shalom_core::operation::fragments::SharedFragmentContext;
 use shalom_core::shalom_config::ShalomConfig;
 
+use crate::background::{sleep, spawn};
 use crate::cache::{CacheRecord, NormalizedCache, unlink_record_target};
 use crate::execution::ExecutionEngine;
 use crate::gc::{SubscriptionTracker, collect_garbage};
@@ -34,7 +35,7 @@ use crate::selection::{field_cache_key, field_path_segment, resolve_object_selec
 /// Runtime tuning knobs, configurable from Dart via `RuntimeConfigInput`.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
-    /// How often the background thread sweeps the cache for unreferenced entries.
+    /// How often the background sweep removes unreferenced cache entries. Must be nonzero.
     pub gc_interval: Duration,
     /// How long a cache key is kept alive (via a "fake" subscriber) after its
     /// last real subscriber unsubscribes, before it becomes eligible for GC.
@@ -326,8 +327,6 @@ pub struct ShalomRuntime {
     subscription_tracker: Arc<Mutex<SubscriptionTracker>>,
     /// Variables remembered for each named operation (used to re-read on cache update).
     operation_vars: Arc<Mutex<HashMap<String, Map<String, Value>>>>,
-    /// Set to true when the runtime should stop background tasks.
-    shutdown: Arc<AtomicBool>,
     /// Pending optimistic writes keyed by their ID.
     optimistic_writes: Arc<Mutex<HashMap<OptimisticWriteId, OptimisticWrite>>>,
     /// Monotonic counter for generating `OptimisticWriteId`s.
@@ -335,16 +334,6 @@ pub struct ShalomRuntime {
     /// Default retry delay for operations that don't override it. See
     /// [`RuntimeConfig::default_retry_delay`].
     default_retry_delay: Option<Duration>,
-}
-
-impl Drop for ShalomRuntime {
-    fn drop(&mut self) {
-        // Only signal shutdown when this is the last clone keeping the
-        // shutdown flag alive (strong count reaches 1 = only the Arc itself).
-        if Arc::strong_count(&self.shutdown) == 1 {
-            self.shutdown.store(true, Ordering::Relaxed);
-        }
-    }
 }
 
 impl ShalomRuntime {
@@ -358,6 +347,7 @@ impl ShalomRuntime {
         fragments: Vec<String>,
         config: RuntimeConfig,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(!config.gc_interval.is_zero(), "gc_interval must be nonzero");
         let schema_ctx = parse_schema(schema_sdl)?;
         let shalom_config = ShalomConfig::default();
         let global_ctx = shalom_core::context::ShalomGlobalContext::new(
@@ -372,19 +362,36 @@ impl ShalomRuntime {
         }
 
         let cache = Arc::new(Mutex::new(NormalizedCache::new()));
-        let runtime = Self::with_cache_and_config(global_ctx, cache, &config);
-
-        // Background GC sweep on a plain OS thread so it runs regardless of
-        // whether a Tokio runtime is active (e.g. during synchronous FRB init).
-        let runtime_gc = runtime.clone();
+        let runtime = Self::with_cache_and_config(global_ctx, cache.clone(), &config);
+        let cache = Arc::downgrade(&cache);
+        let tracker = Arc::downgrade(&runtime.subscription_tracker);
+        let sweep = move || {
+            let (Some(cache), Some(tracker)) = (cache.upgrade(), tracker.upgrade()) else {
+                return false;
+            };
+            let active_keys = tracker.lock().active_keys();
+            collect_garbage(&mut cache.lock(), &active_keys);
+            true
+        };
         let gc_interval = config.gc_interval;
+
+        // Init is synchronous and can run outside a Tokio runtime.
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(gc_interval);
-                if runtime_gc.shutdown.load(Ordering::Relaxed) {
+                if !sweep() {
                     break;
                 }
-                runtime_gc.collect_garbage();
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        spawn(async move {
+            loop {
+                sleep(gc_interval).await;
+                if !sweep() {
+                    break;
+                }
             }
         });
 
@@ -411,7 +418,6 @@ impl ShalomRuntime {
                 config.retention_grace,
             ))),
             operation_vars: Arc::new(Mutex::new(HashMap::new())),
-            shutdown: Arc::new(AtomicBool::new(false)),
             default_retry_delay: config.default_retry_delay,
             optimistic_writes: Arc::new(Mutex::new(HashMap::new())),
             next_optimistic_id: Arc::new(AtomicU64::new(0)),
@@ -542,7 +548,7 @@ impl ShalomRuntime {
         };
 
         let runtime = self.clone();
-        tokio::spawn(async move {
+        spawn(async move {
             let request = Request {
                 query: op_ctx.query.clone(),
                 variables: variables.clone().unwrap_or_default(),
@@ -649,7 +655,7 @@ impl ShalomRuntime {
                         biased;
                         _ = cancel.notified() => return,
                         _ = refetch.notified() => {}
-                        _ = tokio::time::sleep(d) => {}
+                        _ = sleep(d) => {}
                     }
                 } else {
                     tokio::select! {
@@ -724,7 +730,7 @@ impl ShalomRuntime {
                             details: err.details,
                         });
                     };
-                    tokio::time::sleep(wait).await;
+                    sleep(wait).await;
                     continue;
                 }
                 None => {

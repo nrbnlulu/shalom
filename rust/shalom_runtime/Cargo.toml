@@ -23,6 +23,11 @@ async-stream = "0.3.6"
 dashmap = "6"
 parking_lot = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-timer = { version = "3.0.4", features = ["wasm-bindgen"] }
+wasm-bindgen-futures = "0.4"
+web-time = "1.1"
+
 [[bench]]
 name = "runtime_bench"
 harness = false

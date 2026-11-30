@@ -85,6 +85,38 @@ jobs:
               if: runner.os == 'Linux'
               run: task lint
 
+    browser:
+        name: Web smoke check
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: wasm32-unknown-unknown
+            - uses: flutter-actions/setup-flutter@v4
+              with:
+                  channel: stable
+            - uses: arduino/setup-task@v2
+              with:
+                  version: 3.x
+                  repo-token: ${{ secrets.GITHUB_TOKEN }}
+            - name: Install wasm-bindgen CLI matching Cargo.lock
+              run: cargo install wasm-bindgen-cli --locked --version 0.2.118 -j 2
+            - name: Smoke-test a GraphQL query in Chrome
+              run: >-
+                  task test:web -- test/runtime_test.dart
+                  --plain-name 'request returns normalized data from network'
+            - name: Stage Shalom's browser module for the GIF search example
+              run: cp -r dart/shalom/test/pkg examples/flutter/gif_search/web/pkg
+            - name: Build the GIF search example for Flutter web
+              working-directory: examples/flutter/gif_search
+              run: flutter build web
+            - name: Verify the Flutter web build contains the browser module
+              working-directory: examples/flutter/gif_search
+              run: |
+                  test -s build/web/pkg/shalom_ffi.js
+                  test -s build/web/pkg/shalom_ffi_bg.wasm
+
     gif-search-example:
         runs-on: ubuntu-latest
         steps:

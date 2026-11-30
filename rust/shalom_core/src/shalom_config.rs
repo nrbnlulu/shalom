@@ -33,7 +33,7 @@ impl Default for ShalomConfig {
         Self {
             custom_scalars: HashMap::new(),
             schema_output_path: None,
-            project_root: current_dir().unwrap(),
+            project_root: current_dir().unwrap_or_default(),
         }
     }
 }

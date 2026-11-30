@@ -30,6 +30,21 @@ tasks:
         cmds:
             - cd dart/shalom && flutter_rust_bridge_codegen generate
 
+    build:web:
+        desc: Build the Shalom WASM module (set OUTPUT to an app's web/pkg directory)
+        vars:
+            OUTPUT: '{{default "target/web/pkg" .OUTPUT}}'
+        cmds:
+            - cargo build --locked -j 2 -p shalom_ffi --release --target wasm32-unknown-unknown --target-dir target
+            - wasm-bindgen --target no-modules --no-typescript --out-dir "{{.OUTPUT}}" target/wasm32-unknown-unknown/release/shalom_ffi.wasm
+
+    test:web:
+        cmds:
+            - task: build:web
+              vars: { OUTPUT: dart/shalom/test/pkg }
+            - cd dart/shalom && {{.DART_BIN}} pub get
+            - cd dart/shalom && {{.DART_BIN}} test -p chrome {{.CLI_ARGS}}
+
     fmt:
         cmds:
             - cd rust && cargo fmt --all

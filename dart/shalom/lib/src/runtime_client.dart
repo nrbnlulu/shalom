@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show ExternalLibrary;
 import 'package:shalom/shalom.dart';
 
+import 'native_library.dart'
+    if (dart.library.js_interop) 'native_library_web.dart';
 import 'rust/api/runtime.dart' as rs_runtime;
 
 export 'rust/api/runtime.dart'
@@ -50,8 +50,9 @@ rs_runtime.ObservedRefInput observedRefInputFromShalomValue(
 /// Builds a [RuntimeConfigInput] from [Duration]s instead of raw millisecond
 /// [BigInt]s.
 ///
-/// - [gcInterval] controls how often the background thread sweeps the
-///   normalized cache for unreferenced entries (defaults to 2 seconds).
+/// - [gcInterval] controls how often the runtime sweeps the
+///   normalized cache for unreferenced entries (must be positive; defaults
+///   to 2 seconds).
 /// - [retentionGrace] keeps a cache entry alive for a bit after its last
 ///   subscriber unsubscribes (e.g. during a widget rebuild or screen
 ///   transition) instead of evicting it on the very next GC sweep. Defaults
@@ -129,7 +130,9 @@ class ShalomRuntimeClient {
 
   ShalomRuntimeClient._(this._handle, this._link);
 
-  /// Initialize the Flutter-Rust bridge (loads the native library).
+  /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
+  /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
+  /// URL. [nativeLibPath] is only supported on native platforms.
   ///
   /// Call this once in `main()` before creating any links or the runtime:
   /// ```dart
@@ -147,7 +150,7 @@ class ShalomRuntimeClient {
   }) async {
     await RustLib.init(
       externalLibrary: nativeLibPath != null
-          ? ExternalLibrary.open(nativeLibPath)
+          ? openNativeLibrary(nativeLibPath)
           : null,
     );
     if (logLevel != null) {

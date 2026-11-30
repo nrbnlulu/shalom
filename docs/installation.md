@@ -39,6 +39,32 @@ flutter pub add shalom shalom_flutter shalom_annotations
 - `package:shalom_annotations` provides `@Query`, `@Mutation`,
   `@Subscription`, and `@Fragment`, which the codegen scans for.
 
+## Web setup
+
+Use Flutter's default JavaScript web build. The Rust runtime runs as
+WebAssembly; Flutter's `--wasm` mode for Dart code is not supported by the
+current Flutter Rust Bridge dependency.
+
+Build the browser module from the Shalom source revision matching your Dart
+package. From the Shalom repository root, with [Task](https://taskfile.dev/)
+installed, run:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.118 -j 2
+task build:web OUTPUT=/path/to/your_app/web/pkg
+```
+
+Serve `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's
+base URL, with the `.wasm` file served as `application/wasm`. Flutter copies
+`web/pkg` into the site when you run `flutter build web`. For a standalone
+Dart app, place `pkg` alongside your deployed HTML entry point.
+
+Call `await ShalomRuntimeClient.initFlutterRustBridge()` before creating the
+client. Use a browser-compatible transport (such as `package:http` for HTTP or
+Shalom's `WebSocketPackageTransport` for WebSockets). Cross-origin GraphQL
+endpoints must allow requests from your app's origin.
+
 ## Project layout
 
 The codegen scans your Dart/Flutter source tree for classes annotated with

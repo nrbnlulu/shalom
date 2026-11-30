@@ -519,8 +519,8 @@ sealed class RetryDelayInput with _$RetryDelayInput {
 
 /// Dart-facing runtime configuration.
 class RuntimeConfigInput {
-  /// How often (in milliseconds) the background thread sweeps the cache for
-  /// unreferenced entries. Defaults to 2000ms if not set.
+  /// How often (in milliseconds) the background task sweeps the cache for
+  /// unreferenced entries. Must be positive; defaults to 2000ms if not set.
   final BigInt? gcIntervalMs;
 
   /// How long (in milliseconds) a cache key is kept alive via a "fake"

@@ -37,7 +37,7 @@ This repo contains the code for "Shalom" a graphql client runtime with dart and 
 ### Testing
 #### Runtime tests
 cache normalization, gc, execution, cache subscription etc.
-exist in rust/shalom_runtime we don't test runtime behaviour on complex use cases on the dart side, dart tests are focused on the codegen output and widget integration.
+Runtime behavior tests live in `rust/shalom_runtime`. Dart tests focus on codegen output and integration across the bridge and Flutter widgets. Targeted Dart integration tests may verify platform-dependent behavior across the bridge, such as browser timers for refetch and cache eviction.
 
 #### Codegen tests (Dart/Flutter)
 codegen tests are split into two:
