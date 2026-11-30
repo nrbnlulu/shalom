@@ -43,7 +43,7 @@ tasks:
             - task: build:web
               vars: { OUTPUT: dart/shalom/test/pkg }
             - cd dart/shalom && {{.DART_BIN}} pub get
-            - cd dart/shalom && {{.DART_BIN}} test -p chrome
+            - cd dart/shalom && {{.DART_BIN}} test -p chrome {{.CLI_ARGS}}
 
     fmt:
         cmds:
