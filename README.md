@@ -29,7 +29,7 @@ dart pub add shalom_flutter
 dart pub add shalom_annotations
 ```
 
-For Flutter web and Dart browser apps, see [Web setup](docs/installation.md#web-setup).
+For Flutter web and Dart browser apps, see the [web setup guide](https://nrbnlulu.github.io/shalom/installation/#web-setup).
 
 ### Benchmarks
 
