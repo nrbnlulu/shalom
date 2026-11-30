@@ -128,7 +128,8 @@ class ShalomRuntimeClient {
 
   ShalomRuntimeClient._(this._handle, this._link);
 
-  /// Initialize the Flutter-Rust bridge (loads the native library).
+  /// Initialize the Flutter-Rust bridge (loads the native library, or the
+  /// WebAssembly package on web, where [nativeLibPath] is ignored).
   ///
   /// Call this once in `main()` before creating any links or the runtime:
   /// ```dart

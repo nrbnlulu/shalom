@@ -56,7 +56,8 @@ fn load_config_from_yaml_str(yaml: &str, config_dir: &Path) -> anyhow::Result<Sh
 }
 
 fn find_config_in_nearest_parent() -> Option<PathBuf> {
-    let pwd = current_dir().unwrap();
+    // Browsers have no working directory, so there is no config file to find.
+    let pwd = current_dir().ok()?;
     // Check current directory first
     let config_path = pwd.join("shalom.yml");
     if config_path.exists() {
