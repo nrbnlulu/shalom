@@ -86,6 +86,7 @@ jobs:
               run: task lint
 
     browser:
+        name: Web (Chrome tests and Flutter build)
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
@@ -103,6 +104,16 @@ jobs:
               run: cargo install wasm-bindgen-cli --locked --version 0.2.118 -j 2
             - name: Test Shalom in Chrome
               run: task test:web
+            - name: Stage Shalom's browser module for the GIF search example
+              run: cp -r dart/shalom/test/pkg examples/flutter/gif_search/web/pkg
+            - name: Build the GIF search example for Flutter web
+              working-directory: examples/flutter/gif_search
+              run: flutter build web
+            - name: Verify the Flutter web build contains the browser module
+              working-directory: examples/flutter/gif_search
+              run: |
+                  test -s build/web/pkg/shalom_ffi.js
+                  test -s build/web/pkg/shalom_ffi_bg.wasm
 
     gif-search-example:
         runs-on: ubuntu-latest
