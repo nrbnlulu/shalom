@@ -21,9 +21,9 @@ The command installs the `shalom` binary on your PATH.
 
 ```yaml
 dependencies:
-  shalom: ^0.1.5
-  shalom_flutter: ^0.1.5
-  shalom_annotations: ^0.1.5
+  shalom: ^0.1.11
+  shalom_flutter: ^0.1.0
+  shalom_annotations: ^0.1.0
 ```
 
 Or add them via the Flutter CLI:
@@ -41,9 +41,8 @@ flutter pub add shalom shalom_flutter shalom_annotations
 
 ## Web setup
 
-Use Flutter's default JavaScript web build. The Rust runtime runs as
-WebAssembly; Flutter's `--wasm` mode for Dart code is not supported by the
-current Flutter Rust Bridge dependency.
+Shalom's Rust runtime runs as WebAssembly in the browser. Use Flutter's
+default JavaScript web build or `flutter build web --wasm`.
 
 Build the browser module from the Shalom source revision matching your Dart
 package. From the Shalom repository root, with [Task](https://taskfile.dev/)

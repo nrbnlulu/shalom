@@ -1,3 +1,9 @@
+## 0.1.11
+
+- Support Dart and Flutter web apps with the Shalom runtime compiled to WebAssembly. See the [web setup guide](https://nrbnlulu.github.io/shalom/installation/#web-setup) for building and hosting the browser module.
+- Regenerate the Dart and Rust bindings with Flutter Rust Bridge `2.14.0-beta.2`.
+- Update the Rust dependencies to `shalom_runtime` 0.1.9 and `shalom_core` 0.1.5.
+
 ## 0.1.10
 
 - Fix generated `@unwrap` operations going stale after cache updates by preserving internal spread directives when registering operations, while keeping transport documents network-safe.
