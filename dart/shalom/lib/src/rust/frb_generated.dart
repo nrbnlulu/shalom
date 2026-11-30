@@ -60,7 +60,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   @override
   Future<void> executeRustInitializers() async {
-    api.crateApiRuntimeInitApp();
+    await api.crateApiRuntimeInitApp();
   }
 
   @override
@@ -130,7 +130,7 @@ abstract class RustLibApi extends BaseApi {
     required RuntimeHandle handle,
   });
 
-  void crateApiRuntimeInitApp();
+  Future<void> crateApiRuntimeInitApp();
 
   RuntimeHandle crateApiRuntimeInitRuntime({
     required String schemaSdl,
@@ -740,12 +740,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateApiRuntimeInitApp() {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+  Future<void> crateApiRuntimeInitApp() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
