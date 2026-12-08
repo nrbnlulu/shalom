@@ -71,6 +71,7 @@ class UserCardQueryData
     return await cache.readOperation<UserCardQueryData>(
       name: 'UserCardQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -205,9 +206,11 @@ final class UserCardQueryObservable {
     return client.request<UserCardQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesOpaqueCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesOpaqueCache ? variables.toJson() : null,
 
       decoder: UserCardQueryData.fromShalomValue,
+      jsonDecoder: UserCardQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

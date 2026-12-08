@@ -18,6 +18,19 @@ class _TestData extends MapView<String, dynamic> implements StreamCompat {
 
 _TestData _tdJson(ShalomJsonValue value) => _TestData(_json(value));
 
+class _ChangeName implements MutationInterface {
+  final String value;
+  const _ChangeName(this.value);
+  @override
+  String operation$Name() => 'ChangeName';
+  @override
+  JsonObject toJson() => {
+    'edit': {'id': '1', 'name': value},
+  };
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
+}
+
 // ---------------------------------------------------------------------------
 // Inline mock link.
 // ---------------------------------------------------------------------------
@@ -220,6 +233,7 @@ ShalomRuntimeClient _makeClient(List<GraphQLResponse<JsonObject>> responses) {
 // ---------------------------------------------------------------------------
 
 void main() {
+  tearDownAll(RustLib.dispose);
   setUpAll(() async {
     await ShalomRuntimeClient.initFlutterRustBridge(
       nativeLibPath: resolveNativeLibPath(),
@@ -228,8 +242,278 @@ void main() {
 
   test('runtime initialises without error', () async {
     final client = _makeClient([]);
+    if (const bool.fromEnvironment('SHALOM_REQUIRE_OPAQUE_CACHE')) {
+      expect(client.usesOpaqueCache, isTrue);
+    }
     await client.dispose();
   });
+
+  test(
+    'opaque batches preserve JSON scalar types and shared entity writes',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: '''
+        scalar JSON
+        type Query { nodes: [Node!]!, node: Node! }
+        type Node { id: ID!, payload: JSON!, scores: [Float!]! }
+      ''',
+        link: _NeverLink(),
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+        useOpaqueCache: true,
+      );
+      addTearDown(client.dispose);
+      expect(
+        client.usesOpaqueCache,
+        const bool.fromEnvironment('dart.library.ffi'),
+      );
+      if (!client.usesOpaqueCache) return;
+      client.registerOperation(
+        document: 'query Many { nodes { id payload scores } }',
+      );
+      client.registerOperation(
+        document: 'query One { node { id payload scores } }',
+      );
+      final scalar = <String, dynamic>{
+        'nested': [null, 1, 1.0, 'א\u0000'],
+      };
+      final rows = List.generate(
+        300,
+        (i) => {
+          'id': '$i',
+          'payload': scalar,
+          'scores': [-0.0],
+        },
+      );
+      await client.writeJsonOperation(name: 'Many', data: {'nodes': rows});
+      scalar['nested'] = false;
+      final first = (await client.readJsonOperation(name: 'Many'))!['nodes'];
+      expect(first[260]['payload']['nested'], [null, 1, 1.0, 'א\u0000']);
+      expect(first[260]['payload']['nested'][1], isA<int>());
+      expect(first[260]['payload']['nested'][2], isA<double>());
+      await client.writeJsonOperation(
+        name: 'One',
+        data: {
+          'node': {
+            'id': '260',
+            'payload': [true, null],
+            'scores': [0.0],
+          },
+        },
+      );
+      final next = (await client.readJsonOperation(name: 'Many'))!['nodes'];
+      expect(next[260]['payload'], [true, null]);
+      expect(next[260]['scores'][0].isNegative, isFalse);
+      expect(first[260]['scores'][0].isNegative, isTrue);
+      expect(next[259]['payload'], first[259]['payload']);
+    },
+  );
+
+  test(
+    'network, overlapping optimistic writes and manual edits share one cache',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'type Query { person: Person! } type Mutation { edit: Person! } type Person { id: ID!, name: String! }',
+        link: _TypedMockLink([
+          GraphQLData(
+            data: DartGraphQLLinkPayload(
+              data: {
+                'edit': {'id': '1', 'name': 'server'},
+              },
+            ),
+          ),
+        ]),
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+        useOpaqueCache: true,
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query VisiblePerson { person { id name } }',
+      );
+      client.registerOperation(
+        document: 'mutation ChangeName { edit { id name } }',
+      );
+      JsonObject visible(String value) => {
+        'person': {'id': '1', 'name': value},
+      };
+      await client.writeJsonOperation(
+        name: 'VisiblePerson',
+        data: visible('initial'),
+      );
+      final older = await client.writeOptimistic(
+        name: 'ChangeName',
+        data: const _ChangeName('older'),
+      );
+      final newer = await client.writeOptimistic(
+        name: 'ChangeName',
+        data: const _ChangeName('newer'),
+      );
+      expect(
+        await client.readJsonOperation(name: 'VisiblePerson'),
+        visible('newer'),
+      );
+      if (client.usesOpaqueCache) {
+        await client.rollbackOptimistic(older);
+        expect(
+          await client.readJsonOperation(name: 'VisiblePerson'),
+          visible('newer'),
+        );
+      }
+      final result = await client.mutate<_ChangeName>(
+        name: 'ChangeName',
+        decoder: (value) => _ChangeName(_json(value)['edit']['name'] as String),
+        jsonDecoder: (value) => _ChangeName(value['edit']['name'] as String),
+      );
+      expect(_expectData(result).value, 'server');
+      expect(
+        await client.readJsonOperation(name: 'VisiblePerson'),
+        visible('server'),
+      );
+      if (client.usesOpaqueCache) {
+        await client.rollbackOptimistic(newer);
+        await client.rollbackOptimistic(newer);
+        expect(
+          await client.readJsonOperation(name: 'VisiblePerson'),
+          visible('server'),
+        );
+      }
+    },
+  );
+
+  test('retained handles are released after watched data is evicted', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      config: runtimeConfig(gcInterval: const Duration(milliseconds: 15)),
+      link: _NeverLink(),
+      useOpaqueCache: true,
+    );
+    addTearDown(client.dispose);
+    if (!client.usesOpaqueCache) return;
+    client.registerOperation(
+      document: 'query VisibleUsers { users { id name } }',
+    );
+    for (var cycle = 0; cycle < 3; cycle++) {
+      final delivered = client
+          .request<_TestData>(name: 'VisibleUsers', decoder: _tdJson)
+          .first;
+      final users = List<JsonObject>.generate(
+        100,
+        (i) => {'id': '$i', 'name': 'name-$cycle-$i'},
+      );
+      await client.writeJsonOperation(
+        name: 'VisibleUsers',
+        data: {'users': users},
+      );
+      expect(_expectData(await delivered)['users'], hasLength(100));
+      final deadline = Stopwatch()..start();
+      while (client.opaqueCacheStats!['liveHandles']! != 0) {
+        if (deadline.elapsed > const Duration(seconds: 2)) {
+          fail('Retained handles leaked after GC');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+    expect(client.opaqueCacheStats!['peakHandles'], greaterThan(0));
+  });
+
+  test(
+    'large cache writes are atomic across yields, failures and retries',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: _schemaSdl,
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+        link: _NeverLink(),
+        useOpaqueCache: true,
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query AllUsers { users { id name } }',
+      );
+      final users = List<JsonObject>.generate(
+        700,
+        (i) => {'id': '$i', 'name': 'old $i'},
+      );
+      await client.writeJsonOperation(name: 'AllUsers', data: {'users': users});
+      final bad = [...users]..last = {'id': '699', 'name': Object()};
+      await expectLater(
+        client.writeJsonOperation(name: 'AllUsers', data: {'users': bad}),
+        throwsA(anything),
+      );
+      users[0] = {'id': '0', 'name': 'new'};
+      final pending = client.writeJsonOperation(
+        name: 'AllUsers',
+        data: {'users': users},
+      );
+      users[0] = {'id': '0', 'name': 'mutated after dispatch'};
+      if (client.usesOpaqueCache) {
+        expect(
+          (await client.readJsonOperation(
+            name: 'AllUsers',
+          ))!['users'][0]['name'],
+          'old 0',
+        );
+      }
+      await pending;
+      final result = await client.readJsonOperation(name: 'AllUsers');
+      expect(result!['users'][0]['name'], 'new');
+      expect(result['users'].last['name'], 'old 699');
+      expect(result['users'], hasLength(700));
+      if (client.usesOpaqueCache) {
+        expect(client.opaqueCacheStats!['liveHandles'], greaterThan(0));
+        client.reloadSchema(schemaSdl: _schemaSdl);
+        expect(client.opaqueCacheStats!['liveHandles'], 0);
+      }
+    },
+  );
+
+  test(
+    'plain JSON cache operations round-trip nested data and variables',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: _schemaSdl,
+        config: runtimeConfig(retentionGrace: const Duration(minutes: 1)),
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query LookupUser(\$id: ID!) { user(id: \$id) { id name pet { id name } } }',
+      );
+      const variables = {'id': '1'};
+      const data = {
+        'user': {
+          'id': '1',
+          'name': 'שלום',
+          'pet': {'id': '2', 'name': ''},
+        },
+      };
+
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: variables,
+        ),
+        isNull,
+      );
+      await client.writeJsonOperation(
+        name: 'LookupUser',
+        data: data,
+        variables: variables,
+      );
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: variables,
+        ),
+        data,
+      );
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: {'id': '9'},
+        ),
+        isNull,
+      );
+    },
+  );
 
   test('observed query refetches on a timer', () async {
     const interval = Duration(milliseconds: 30);

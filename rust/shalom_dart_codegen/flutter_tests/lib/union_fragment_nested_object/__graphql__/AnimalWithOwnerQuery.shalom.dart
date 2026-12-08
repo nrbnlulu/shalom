@@ -84,6 +84,7 @@ class AnimalWithOwnerQueryData
     return await cache.readOperation<AnimalWithOwnerQueryData>(
       name: 'AnimalWithOwnerQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -359,9 +360,11 @@ final class AnimalWithOwnerQueryObservable {
     return client.request<AnimalWithOwnerQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesOpaqueCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesOpaqueCache ? variables.toJson() : null,
 
       decoder: AnimalWithOwnerQueryData.fromShalomValue,
+      jsonDecoder: AnimalWithOwnerQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

@@ -1,5 +1,5 @@
 import 'package:shalom/src/shalom_core_base.dart'
-    show FragmentInterface, OperationInterface, ShalomJsonValue;
+    show FragmentInterface, OperationInterface, ShalomJsonValue, JsonObject;
 
 import 'runtime_client.dart' show ShalomRuntimeClient;
 
@@ -19,9 +19,14 @@ class CacheProxy {
   Future<T?> readOperation<T>({
     required String name,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
     ShalomJsonValue? variables,
-  }) =>
-      _client.readOperation(name: name, decoder: decoder, variables: variables);
+  }) => _client.readOperation(
+    name: name,
+    decoder: decoder,
+    jsonDecoder: jsonDecoder,
+    variables: variables,
+  );
 
   /// Write [data] to the cache for its generated operation, normalizing it
   /// and notifying any active subscribers.
@@ -55,10 +60,12 @@ class CacheProxy {
     required String fragmentName,
     required String entityKey,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
   }) => _client.readFragment(
     fragmentName: fragmentName,
     entityKey: entityKey,
     decoder: decoder,
+    jsonDecoder: jsonDecoder,
   );
 
   /// Write [data] directly into the entity store using the fragment's
