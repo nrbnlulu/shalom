@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:shalom/shalom.dart';
 
+import 'native_json.dart' if (dart.library.js_interop) 'native_json_web.dart';
 import 'native_library.dart'
     if (dart.library.js_interop) 'native_library_web.dart';
 import 'rust/api/runtime.dart' as rs_runtime;
+import 'retained_cache_api.dart';
 
 export 'rust/api/runtime.dart'
     show
@@ -12,6 +15,8 @@ export 'rust/api/runtime.dart'
         ObservedRefInput,
         RuntimeConfigInput,
         ObserverInfo;
+
+part 'retained_client.dart';
 
 // Note: `RetryDelayInput` (the raw FRB type) is intentionally not exported —
 // callers use the ergonomic [RetryDelay] wrapper instead.
@@ -130,9 +135,20 @@ class ShalomRuntimeClient {
 
   ShalomRuntimeClient._(this._handle, this._link);
 
+  static NativeJsonCache? _nativeJsonCache;
+
+  /// Whether this isolate can use the experimental direct JSON cache API.
+  static bool get hasNativeJsonCache => _nativeJsonCache != null;
+
+  bool get usesRetainedCache => false;
+
+  /// Persistent Dart handles owned by this client's native cache, if enabled.
+  Map<String, int>? get retainedCacheStats => null;
+
   /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
   /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
-  /// URL. [nativeLibPath] is only supported on native platforms.
+  /// URL. [nativeLibPath] optionally overrides the native library. Native
+  /// cache capabilities are probed on the same library used by the bridge.
   ///
   /// Call this once in `main()` before creating any links or the runtime:
   /// ```dart
@@ -148,11 +164,7 @@ class ShalomRuntimeClient {
     String? nativeLibPath,
     rs_runtime.LogLevel? logLevel,
   }) async {
-    await RustLib.init(
-      externalLibrary: nativeLibPath != null
-          ? openNativeLibrary(nativeLibPath)
-          : null,
-    );
+    _nativeJsonCache = await initializeRuntimeLibrary(nativeLibPath);
     if (logLevel != null) {
       rs_runtime.setLogLevel(level: logLevel);
     }
@@ -167,13 +179,22 @@ class ShalomRuntimeClient {
   ///
   /// Use [runtimeConfig] to build [config] from [Duration]s (e.g. to tune the
   /// GC sweep interval or retention grace period).
+  ///
+  /// [useRetainedCache] opts this client into isolate-owned native records
+  /// when built with the `retained-dart-json` Cargo feature and the JSON DL
+  /// SDK. Unsupported targets use FRB. Inspect [usesRetainedCache] to check.
   static ShalomRuntimeClient create({
     required String schemaSdl,
     rs_runtime.RuntimeConfigInput? config,
     required GraphQLLink link,
     rs_runtime.LogLevel? logLevel,
+    bool useRetainedCache = const bool.fromEnvironment('SHALOM_RETAINED_CACHE'),
   }) {
     final handle = rs_runtime.initRuntime(schemaSdl: schemaSdl, config: config);
+    final native = _nativeJsonCache;
+    if (useRetainedCache && native != null && native.supportsRetained) {
+      return _RetainedClient(handle, link, native, config);
+    }
     final client = ShalomRuntimeClient._(handle, link);
     client._bindRequests();
     return client;
@@ -233,6 +254,8 @@ class ShalomRuntimeClient {
     required String name,
     ShalomJsonValue? variables,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+    JsonObject? jsonVariables,
     rs_runtime.ExecutionPolicyInput executionPolicy = .networkFirst,
     RetryDelay retryDelay = const RetryDelay.inherit(),
     Duration? autoRefetch,
@@ -241,7 +264,9 @@ class ShalomRuntimeClient {
       subscribe: () => rs_runtime.request(
         handle: _handle,
         name: name,
-        variables: variables,
+        variables:
+            variables ??
+            (jsonVariables == null ? null : shalomJsonValue(jsonVariables)),
         executionPolicy: executionPolicy,
         retryDelay: retryDelay._toInput(),
         refetchIntervalMs: autoRefetch != null
@@ -275,12 +300,16 @@ class ShalomRuntimeClient {
     required String name,
     ShalomJsonValue? variables,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+    JsonObject? jsonVariables,
     RetryDelay retryDelay = const RetryDelay.disabled(),
   }) async {
     final event = await rs_runtime.mutate(
       handle: _handle,
       name: name,
-      variables: variables,
+      variables:
+          variables ??
+          (jsonVariables == null ? null : shalomJsonValue(jsonVariables)),
       retryDelay: retryDelay._toInput(),
     );
     return _eventToResponse<T>(event, decoder);
@@ -318,6 +347,7 @@ class ShalomRuntimeClient {
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
     required rs_runtime.ObservedRefInput ref,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
   }) {
     return _observeSubscription<T>(
       subscribe: () =>
@@ -572,8 +602,19 @@ class ShalomRuntimeClient {
     GraphQLResponse<GraphQLLinkPayload> response,
   ) async {
     switch (response) {
-      case GraphQLData(:final data):
+      case GraphQLData(:final data, :final errors, :final extensions):
         return switch (data) {
+          DartGraphQLLinkPayload(:final data) => rs_runtime.pushResponseValue(
+            handle: _handle,
+            requestId: BigInt.from(requestId),
+            response: rs_runtime.GraphQlResponseInput.data(
+              data: shalomJsonValue(data),
+              errors: errors?.map(shalomJsonValue).toList(growable: false),
+              extensions: extensions == null
+                  ? null
+                  : shalomJsonValue(extensions),
+            ),
+          ),
           RawGraphQLLinkPayload(:final json) => _pushResponse(requestId, json),
           ParsedGraphQLLinkPayload(:final bufferedResponse)
               when bufferedResponse != null =>
@@ -634,6 +675,7 @@ class ShalomRuntimeClient {
   Future<T?> readOperation<T>({
     required String name,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
     ShalomJsonValue? variables,
   }) async {
     final value = await rs_runtime.readOperation(
@@ -643,6 +685,42 @@ class ShalomRuntimeClient {
     );
     if (value == null) return null;
     return decoder(value);
+  }
+
+  /// Read an operation as ordinary Dart JSON values.
+  ///
+  /// On the experimental native bridge this walks the result on the calling
+  /// isolate; stock runtimes use the asynchronous FRB bridge.
+  Future<JsonObject?> readJsonOperation({
+    required String name,
+    JsonObject? variables,
+  }) async {
+    final native = _nativeJsonCache;
+    if (native != null) return native.read(_handle, name, variables);
+    return readOperation(
+      name: name,
+      variables: variables == null ? null : shalomJsonValue(variables),
+      decoder: (value) => value.toJsonValue() as JsonObject,
+    );
+  }
+
+  /// Write ordinary Dart JSON values to a registered operation.
+  Future<void> writeJsonOperation({
+    required String name,
+    required JsonObject data,
+    JsonObject? variables,
+  }) async {
+    final native = _nativeJsonCache;
+    if (native != null) {
+      native.write(_handle, name, data, variables);
+      return;
+    }
+    return rs_runtime.writeOperation(
+      handle: _handle,
+      name: name,
+      data: shalomJsonValue(data),
+      variables: variables == null ? null : shalomJsonValue(variables),
+    );
   }
 
   /// Write [data] to the cache for its generated operation, normalizing it
@@ -698,6 +776,7 @@ class ShalomRuntimeClient {
     required String fragmentName,
     required String entityKey,
     required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
   }) async {
     final value = await rs_runtime.readFragment(
       handle: _handle,

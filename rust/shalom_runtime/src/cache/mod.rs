@@ -3,18 +3,27 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
+use crate::json_value::CacheScalar;
+
 pub type CacheKey = String;
-pub type CacheRecord = HashMap<String, CacheValue>;
+pub type CacheRecord<S = Value> = HashMap<String, CacheValue<S>>;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum CacheValue {
-    Scalar(Value),
-    List(Vec<CacheValue>),
-    Object(CacheRecord),
+pub enum CacheValue<S = Value> {
+    Scalar(S),
+    List(Vec<CacheValue<S>>),
+    Object(CacheRecord<S>),
     Ref(CacheKey),
 }
 
-impl CacheValue {
+impl<S> CacheValue<S> {
+    pub fn as_scalar(&self) -> Option<&S> {
+        match self {
+            Self::Scalar(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub fn as_ref_key(&self) -> Option<&str> {
         match self {
             CacheValue::Ref(key) => Some(key.as_str()),
@@ -88,42 +97,50 @@ fn format_path(base: &str, path: &[LocatorSegment]) -> String {
     key
 }
 
-#[derive(Debug, Default)]
-pub struct NormalizedCache {
-    entries: HashMap<CacheKey, CacheRecord>,
+#[derive(Debug, Clone)]
+pub struct NormalizedCache<S = Value> {
+    entries: HashMap<CacheKey, CacheRecord<S>>,
     ref_index: HashMap<CacheKey, CacheLocator>,
 }
 
-impl NormalizedCache {
-    pub fn new() -> Self {
+impl<S> Default for NormalizedCache<S> {
+    fn default() -> Self {
         Self {
             entries: HashMap::new(),
             ref_index: HashMap::new(),
         }
     }
+}
 
+impl NormalizedCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl<S: CacheScalar> NormalizedCache<S> {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.ref_index.clear();
     }
 
-    pub fn get(&self, key: &str) -> Option<&CacheRecord> {
+    pub fn get(&self, key: &str) -> Option<&CacheRecord<S>> {
         self.entries.get(key)
     }
 
-    pub fn get_mut(&mut self, key: &str) -> Option<&mut CacheRecord> {
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut CacheRecord<S>> {
         self.entries.get_mut(key)
     }
 
-    pub fn get_or_insert(&mut self, key: CacheKey) -> &mut CacheRecord {
+    pub fn get_or_insert(&mut self, key: CacheKey) -> &mut CacheRecord<S> {
         self.entries.entry(key).or_default()
     }
 
-    pub fn insert(&mut self, key: CacheKey, record: CacheRecord) {
+    pub fn insert(&mut self, key: CacheKey, record: CacheRecord<S>) {
         self.entries.insert(key, record);
     }
 
-    pub fn remove(&mut self, key: &str) -> Option<CacheRecord> {
+    pub fn remove(&mut self, key: &str) -> Option<CacheRecord<S>> {
         self.entries.remove(key)
     }
 
@@ -139,11 +156,11 @@ impl NormalizedCache {
         self.ref_index.get(key)
     }
 
-    pub fn resolve_locator(&self, locator: &CacheLocator) -> Option<CacheValue> {
+    pub fn resolve_locator(&self, locator: &CacheLocator) -> Option<CacheValue<S>> {
         self.resolve_locator_ref(locator).cloned()
     }
 
-    pub fn resolve_locator_ref(&self, locator: &CacheLocator) -> Option<&CacheValue> {
+    pub fn resolve_locator_ref(&self, locator: &CacheLocator) -> Option<&CacheValue<S>> {
         resolve_locator(&self.entries, locator)
     }
 
@@ -152,7 +169,9 @@ impl NormalizedCache {
         self.ref_index
             .retain(|_, locator| resolve_locator(entries, locator).is_some());
     }
+}
 
+impl<S: CacheScalar> NormalizedCache<S> {
     /// Deletes an entity record by its [id],
     /// unlinking all references to it across other records in the cache (removing it from lists,
     /// setting single references to null) and returns the set of changed cache ref paths along
@@ -198,16 +217,16 @@ impl NormalizedCache {
     }
 }
 
-pub fn unlink_record_target(record: &mut CacheRecord, target: &str) {
+pub fn unlink_record_target<S: CacheScalar>(record: &mut CacheRecord<S>, target: &str) {
     for value in record.values_mut() {
         unlink_cache_value_target(value, target);
     }
 }
 
-pub fn unlink_cache_value_target(value: &mut CacheValue, target: &str) {
+pub fn unlink_cache_value_target<S: CacheScalar>(value: &mut CacheValue<S>, target: &str) {
     match value {
         CacheValue::Ref(k) if k == target => {
-            *value = CacheValue::Scalar(Value::Null);
+            *value = CacheValue::Scalar(S::from_json(Value::Null));
         }
         CacheValue::List(items) => {
             items.retain(|item| !matches!(item, CacheValue::Ref(k) if k == target));
@@ -222,8 +241,8 @@ pub fn unlink_cache_value_target(value: &mut CacheValue, target: &str) {
     }
 }
 
-fn prune_cache_value(
-    value: &mut CacheValue,
+fn prune_cache_value<S: CacheScalar>(
+    value: &mut CacheValue<S>,
     target: &str,
     base_key: &str,
     locator_path: &mut Vec<LocatorSegment>,
@@ -232,7 +251,7 @@ fn prune_cache_value(
 ) -> bool {
     match value {
         CacheValue::Ref(k) if k == target => {
-            *value = CacheValue::Scalar(Value::Null);
+            *value = CacheValue::Scalar(S::from_json(Value::Null));
             changed.insert(format_path(base_key, locator_path));
             true
         }
@@ -328,10 +347,10 @@ fn shift_list_locators(
     }
 }
 
-fn resolve_locator<'a>(
-    entries: &'a HashMap<CacheKey, CacheRecord>,
+fn resolve_locator<'a, S>(
+    entries: &'a HashMap<CacheKey, CacheRecord<S>>,
     locator: &CacheLocator,
-) -> Option<&'a CacheValue> {
+) -> Option<&'a CacheValue<S>> {
     let base = entries.get(&locator.base)?;
     let (first, rest) = locator.path.split_first()?;
     let mut current = match first {

@@ -51,16 +51,21 @@ abstract class ${{ operation_name }} {
         {% endif %}
         List<shalom_core.OperationRef>? invalidateOperations,
     }) async {
-        final response = await _client.mutate<{{ operation_name }}Data>(
-            name: operation$Name(),
-            {% if op_variables_exist %}
-            variables: {{ operation_name }}Variables(
+        {% if op_variables_exist %}
+        final vars$ = {{ operation_name }}Variables(
                 {% for name, _field in op_variables | items -%}
                     {{ name }}: {{ name }},
                 {% endfor -%}
-            ).toShalomValue(),
+            );
+        {% endif %}
+        final response = await _client.mutate<{{ operation_name }}Data>(
+            name: operation$Name(),
+            {% if op_variables_exist %}
+            variables: _client.usesRetainedCache ? null : vars$.toShalomValue(),
+            jsonVariables: _client.usesRetainedCache ? vars$.toJson() : null,
             {% endif %}
             decoder: {{ operation_name }}Data.fromShalomValue,
+            jsonDecoder: {{ operation_name }}Data.fromCache,
         );
         if (invalidateOperations != null && response is shalom_core.GraphQLData) {
             for (final op$ in invalidateOperations) {
@@ -115,9 +120,11 @@ abstract class ${{ operation_name }} {
         final response = await _client.mutate<{{ operation_name }}Data>(
             name: operation$Name(),
             {% if op_variables_exist %}
-            variables: vars.toShalomValue(),
+            variables: _client.usesRetainedCache ? null : vars.toShalomValue(),
+            jsonVariables: _client.usesRetainedCache ? vars.toJson() : null,
             {% endif %}
             decoder: {{ operation_name }}Data.fromShalomValue,
+            jsonDecoder: {{ operation_name }}Data.fromCache,
         );
         if (response case shalom_core.GraphQLData(data: final data)) {
           await update(CacheProxy(_client), data);
@@ -184,9 +191,11 @@ abstract class ${{ operation_name }} {
             final graphqlResponse = await _client.mutate<{{ operation_name }}Data>(
                 name: operation$Name(),
                 {% if op_variables_exist %}
-                variables: vars.toShalomValue(),
+                variables: _client.usesRetainedCache ? null : vars.toShalomValue(),
+                jsonVariables: _client.usesRetainedCache ? vars.toJson() : null,
                 {% endif %}
                 decoder: {{ operation_name }}Data.fromShalomValue,
+                jsonDecoder: {{ operation_name }}Data.fromCache,
             );
             if (graphqlResponse case shalom_core.GraphQLData(data: final responseData)) {
               if (rollbackWhen?.call(responseData) ?? false) {

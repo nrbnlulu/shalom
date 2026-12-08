@@ -105,6 +105,7 @@ class UnwrapQueryData
     return await cache.readOperation<UnwrapQueryData>(
       name: 'UnwrapQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -265,9 +266,11 @@ final class UnwrapQueryObservable {
     return client.request<UnwrapQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
 
       decoder: UnwrapQueryData.fromShalomValue,
+      jsonDecoder: UnwrapQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

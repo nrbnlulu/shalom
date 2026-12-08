@@ -6,6 +6,10 @@ void main(List<String> args) async {
     await RustBuilder(
       assetName: 'shalom_ffi',
       cratePath: 'rust',
+      features: [
+        if (input.userDefines['retained_dart_json'] == true)
+          'retained-dart-json',
+      ],
     ).run(input: input, output: output);
   });
 }

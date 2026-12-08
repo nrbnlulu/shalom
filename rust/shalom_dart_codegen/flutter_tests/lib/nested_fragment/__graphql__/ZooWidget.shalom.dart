@@ -49,6 +49,7 @@ extension type ZooWidgetRef.fromInput(shalom_core.ObservedRefInput _inner) {
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: ZooWidgetData.fromShalomValue,
+      jsonDecoder: ZooWidgetData.fromCache,
     );
   }
 
@@ -63,6 +64,7 @@ extension type ZooWidgetRef.fromInput(shalom_core.ObservedRefInput _inner) {
     return client.subscribeToFragment<ZooWidgetData>(
       ref: _inner,
       decoder: ZooWidgetData.fromShalomValue,
+      jsonDecoder: ZooWidgetData.fromCache,
     );
   }
 }

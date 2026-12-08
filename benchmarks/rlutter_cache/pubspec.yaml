@@ -1,0 +1,11 @@
+name: shalom_cache_benchmark
+publish_to: none
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  shalom:
+    path: ../../dart/shalom
+rust-shell:
+  linux: true

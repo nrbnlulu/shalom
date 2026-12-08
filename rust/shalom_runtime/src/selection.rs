@@ -1,11 +1,73 @@
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde_json::{Map, Value};
 
 use shalom_core::{
     context::SharedShalomGlobalContext,
-    operation::types::{ArgumentValue, FieldArgument, FieldSelection, InlineValueArg},
+    operation::types::{
+        ArgumentValue, FieldArgument, FieldSelection, InlineValueArg, SelectionKind,
+    },
 };
+
+/// Isolate-local field lookup recipes. Never store payloads, argument values
+/// or handles here. The owner replaces this table on schema invalidation.
+#[derive(Default)]
+pub struct SelectionPlans {
+    objects: RefCell<HashMap<usize, ObjectPlans>>,
+}
+
+struct ObjectPlans {
+    // Keep the address unique for the entire table lifetime.
+    _kind: SelectionKind,
+    shapes: HashMap<String, Rc<SelectionPlan>>,
+}
+
+pub struct SelectionPlan {
+    pub fields: Vec<FieldSelection>,
+    pub observed: Vec<String>,
+}
+
+impl SelectionPlans {
+    pub fn object(
+        &self,
+        selection: &FieldSelection,
+        typename: &str,
+        ctx: &SharedShalomGlobalContext,
+    ) -> Rc<SelectionPlan> {
+        let (common, multi) = match &selection.kind {
+            SelectionKind::Object(obj) => (&obj.common, false),
+            SelectionKind::Union(obj) => (&obj.common.common, true),
+            SelectionKind::Interface(obj) => (&obj.common.common, true),
+            _ => unreachable!("expected object-like selection"),
+        };
+        let mut objects = self.objects.borrow_mut();
+        let plans = objects
+            .entry(std::ptr::from_ref(common).addr())
+            .or_insert_with(|| ObjectPlans {
+                _kind: selection.kind.clone(),
+                shapes: HashMap::new(),
+            });
+        if let Some(plan) = plans.shapes.get(typename) {
+            return Rc::clone(plan);
+        }
+        let plan = Rc::new(SelectionPlan {
+            fields: if multi {
+                resolve_multitype_selections(common, typename, ctx)
+            } else {
+                resolve_object_selections(common, ctx)
+            },
+            observed: selection_get_observed_fragments(selection, ctx),
+        });
+        // Untrusted responses may supply arbitrary __typenames. Only intern
+        // schema-declared types.
+        if !multi || ctx.schema_ctx.schema.types.contains_key(typename) {
+            plans.shapes.insert(typename.to_owned(), Rc::clone(&plan));
+        }
+        plan
+    }
+}
 
 pub fn resolve_object_selections(
     object: &shalom_core::operation::types::ObjectLikeCommon,

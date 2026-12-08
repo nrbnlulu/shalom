@@ -73,6 +73,7 @@ class ShelterSubscriptionData
     return await cache.readOperation<ShelterSubscriptionData>(
       name: 'ShelterSubscription',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
     );
   }
 
@@ -317,6 +318,7 @@ final class ShelterSubscriptionObservable {
       name: operation$Name(),
 
       decoder: ShelterSubscriptionData.fromShalomValue,
+      jsonDecoder: ShelterSubscriptionData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

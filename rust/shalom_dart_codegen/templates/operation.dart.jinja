@@ -46,6 +46,7 @@ class {{ operation_name }}Data implements shalom_core.OperationInterface{% if is
         return await cache.readOperation<{{ operation_name }}Data>(
             name: '{{ operation_name }}',
             decoder: fromShalomValue,
+            jsonDecoder: fromJson,
             {% if op_variables_exist %}
             variables: variables?.toShalomValue(),
             {% endif %}
@@ -141,9 +142,11 @@ final class {{ operation_name }}Observable {
         return client.request<{{ operation_name }}Data>(
             name: operation$Name(),
             {% if op_variables_exist %}
-            variables: variables.toShalomValue(),
+            variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+            jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
             {% endif %}
             decoder: {{ operation_name }}Data.fromShalomValue,
+            jsonDecoder: {{ operation_name }}Data.fromJson,
             executionPolicy: executionPolicy,
             retryDelay: retryDelay,
             autoRefetch: autoRefetch,

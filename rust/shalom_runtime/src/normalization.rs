@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -12,9 +13,10 @@ use shalom_core::{
 };
 
 use crate::cache::{CacheKey, CacheLocator, CacheRecord, CacheValue, NormalizedCache};
+use crate::json_value::{CacheScalar, JsonInput};
 use crate::selection::{
-    field_cache_key, field_path_segment, resolve_multitype_selections, resolve_object_selections,
-    selection_get_observed_fragments,
+    SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
+    resolve_object_selections,
 };
 
 #[derive(Debug, Default)]
@@ -28,31 +30,27 @@ pub struct NormalizationResult {
     pub snapshot: HashMap<CacheKey, Option<CacheRecord>>,
 }
 
-pub struct Normalizer<'a> {
+pub struct Normalizer<'a, S: CacheScalar = Value> {
     global_ctx: SharedShalomGlobalContext,
-    cache: &'a mut NormalizedCache,
+    cache: &'a mut NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
     changed: HashSet<CacheKey>,
     used_refs: HashSet<CacheKey>,
     capture_snapshot: bool,
-    snapshot: HashMap<CacheKey, Option<CacheRecord>>,
+    snapshot: HashMap<CacheKey, Option<CacheRecord<S>>>,
+    pending_refs: Vec<(CacheKey, CacheLocator)>,
+    output_scalar: Option<fn(&S) -> Value>,
+    root_window: Option<std::ops::Range<usize>>,
+    plans: Rc<SelectionPlans>,
 }
 
-impl<'a> Normalizer<'a> {
+impl<'a> Normalizer<'a, Value> {
     pub fn new(
         global_ctx: SharedShalomGlobalContext,
         cache: &'a mut NormalizedCache,
         variables: Option<&'a Map<String, Value>>,
     ) -> Self {
-        Self {
-            global_ctx,
-            cache,
-            variables,
-            changed: HashSet::new(),
-            used_refs: HashSet::new(),
-            capture_snapshot: false,
-            snapshot: HashMap::new(),
-        }
+        Self::with_input(global_ctx, cache, variables, false, Some(Value::clone))
     }
 
     /// Same as `new` but snapshots the previous value of every top-level cache
@@ -67,6 +65,99 @@ impl<'a> Normalizer<'a> {
             snapshot: HashMap::new(),
             ..Self::new(global_ctx, cache, variables)
         }
+    }
+}
+
+impl<'a, S: CacheScalar> Normalizer<'a, S> {
+    fn with_input(
+        global_ctx: SharedShalomGlobalContext,
+        cache: &'a mut NormalizedCache<S>,
+        variables: Option<&'a Map<String, Value>>,
+        capture_snapshot: bool,
+        output_scalar: Option<fn(&S) -> Value>,
+    ) -> Self {
+        Self {
+            global_ctx,
+            cache,
+            variables,
+            changed: HashSet::new(),
+            used_refs: HashSet::new(),
+            capture_snapshot,
+            snapshot: HashMap::new(),
+            pending_refs: Vec::new(),
+            output_scalar,
+            root_window: None,
+            plans: Rc::default(),
+        }
+    }
+
+    /// Normalize an external response without constructing a response tree.
+    /// External access can fail at any depth, so restore touched records and
+    /// publish new reference locators only after the entire write succeeds.
+    pub fn write_input<I: JsonInput<Scalar = S>>(
+        global_ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        root: &str,
+        selections: Vec<FieldSelection>,
+        input: I,
+        plans: Rc<SelectionPlans>,
+    ) -> anyhow::Result<HashSet<CacheKey>> {
+        let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, true, None);
+        normalizer.plans = plans;
+        match normalizer.normalize_root(root, selections, input) {
+            Ok(_) => {
+                normalizer.commit_refs();
+                Ok(normalizer.changed)
+            }
+            Err(error) => {
+                for (key, previous) in normalizer.snapshot {
+                    if let Some(record) = previous {
+                        normalizer.cache.insert(key, record);
+                    } else {
+                        normalizer.cache.remove(&key);
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Only for an unpublished staging cache: the caller discards the whole
+    /// stage on error. Keep absolute list indices for locators across slices.
+    pub fn write_window<I: JsonInput<Scalar = S>>(
+        global_ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        op: &SharedOpCtx,
+        input: I,
+        range: std::ops::Range<usize>,
+        plans: Rc<SelectionPlans>,
+    ) -> anyhow::Result<HashSet<String>> {
+        let selections = resolve_object_selections(op.get_root(), &global_ctx);
+        anyhow::ensure!(
+            selections.len() == 1
+                && matches!(&selections[0].kind, SelectionKind::List(list)
+            if matches!(list.of_kind, SelectionKind::Object(_) | SelectionKind::Interface(_) | SelectionKind::Union(_))),
+            "Operation is not eligible for sliced normalization"
+        );
+        let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, false, None);
+        normalizer.plans = plans;
+        normalizer.root_window = Some(range);
+        normalizer.normalize_root(operation_root(op), selections, input)?;
+        normalizer.commit_refs();
+        Ok(normalizer.changed)
+    }
+
+    fn commit_refs(&mut self) {
+        for (key, locator) in self.pending_refs.drain(..) {
+            self.cache.record_ref(key, locator);
+        }
+    }
+
+    fn scalar_output(&self, scalar: &S) -> Value {
+        self.output_scalar
+            .map_or(Value::Null, |output| output(scalar))
     }
 
     /// Snapshot a top-level cache key the first time it is about to be written.
@@ -191,19 +282,14 @@ impl<'a> Normalizer<'a> {
             }
         }
     }
+}
 
+impl Normalizer<'_, Value> {
     pub fn normalize_operation(
         mut self,
         op_ctx: &SharedOpCtx,
         data: Value,
     ) -> anyhow::Result<NormalizationResult> {
-        let root_key = match op_ctx.op_type() {
-            shalom_core::operation::types::OperationType::Query => "ROOT_QUERY",
-            shalom_core::operation::types::OperationType::Mutation => "ROOT_MUTATION",
-            shalom_core::operation::types::OperationType::Subscription => "ROOT_SUBSCRIPTION",
-        }
-        .to_string();
-
         let raw_obj = data
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("operation data is not an object"))?;
@@ -211,49 +297,8 @@ impl<'a> Normalizer<'a> {
         let selections = resolve_object_selections(op_ctx.get_root(), &self.global_ctx);
         self.validate_selections(&selections, raw_obj)?;
 
-        self.snapshot_key(&root_key);
-        let mut next_root = self.cache.remove(&root_key).unwrap_or_default();
-        let mut output = Map::new();
-        let root_locator = CacheLocator::root(root_key.clone());
-
-        for selection in selections {
-            let field_name = selection.self_selection_name().clone();
-            let raw_value = raw_obj.get(&field_name).unwrap_or(&Value::Null);
-            let field_cache_key =
-                field_cache_key(&field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
-            let field_ref_key = format!("{}.{}", root_key, field_segment);
-            let cached_value = next_root.remove(&field_cache_key);
-            let field_locator = root_locator.child_field(field_cache_key.clone());
-            if field_name != "__typename" {
-                self.used_refs.insert(field_ref_key.clone());
-            }
-
-            let normalized = self.normalize_field(
-                &selection,
-                raw_value,
-                cached_value,
-                &mut next_root,
-                &root_key,
-                &field_segment,
-                &field_ref_key,
-                raw_obj.contains_key(&field_name),
-                &field_cache_key,
-                &field_locator,
-            );
-
-            output.insert(field_name.clone(), normalized);
-        }
-
-        self.cache.insert(root_key, next_root);
-
-        Ok(NormalizationResult {
-            data: Value::Object(output),
-            changed: self.changed,
-            used_refs: self.used_refs,
-            snapshot: self.snapshot,
-        })
+        let output = self.normalize_root(operation_root(op_ctx), selections, &data)?;
+        Ok(self.finish(output))
     }
 
     /// Normalize [data] into the cache at [entity_key] using [fragment]'s
@@ -272,6 +317,29 @@ impl<'a> Normalizer<'a> {
         let selections = resolve_object_selections(fragment.get_root(), &self.global_ctx);
         self.validate_selections(&selections, raw_obj)?;
 
+        let output = self.normalize_root(entity_key, selections, &data)?;
+        Ok(self.finish(output))
+    }
+
+    fn finish(mut self, data: Value) -> NormalizationResult {
+        self.commit_refs();
+        NormalizationResult {
+            data,
+            changed: self.changed,
+            used_refs: self.used_refs,
+            snapshot: self.snapshot,
+        }
+    }
+}
+
+impl<S: CacheScalar> Normalizer<'_, S> {
+    fn normalize_root<I: JsonInput<Scalar = S>>(
+        &mut self,
+        entity_key: &str,
+        selections: Vec<FieldSelection>,
+        data: I,
+    ) -> anyhow::Result<Value> {
+        anyhow::ensure!(data.is_object(), "response data is not an object");
         self.snapshot_key(entity_key);
         let mut next_root = self.cache.remove(entity_key).unwrap_or_default();
         let mut output = Map::new();
@@ -279,7 +347,7 @@ impl<'a> Normalizer<'a> {
 
         for selection in selections {
             let field_name = selection.self_selection_name().clone();
-            let raw_value = raw_obj.get(&field_name).unwrap_or(&Value::Null);
+            let raw_value = data.field(&field_name)?;
             let field_cache_key =
                 field_cache_key(&field_name, &selection.arguments, self.variables);
             let field_segment =
@@ -287,7 +355,7 @@ impl<'a> Normalizer<'a> {
             let field_ref_key = format!("{entity_key}.{field_segment}");
             let cached_value = next_root.remove(&field_cache_key);
             let field_locator = root_locator.child_field(field_cache_key.clone());
-            if field_name != "__typename" {
+            if self.output_scalar.is_some() && field_name != "__typename" {
                 self.used_refs.insert(field_ref_key.clone());
             }
 
@@ -299,102 +367,137 @@ impl<'a> Normalizer<'a> {
                 entity_key,
                 &field_segment,
                 &field_ref_key,
-                raw_obj.contains_key(&field_name),
                 &field_cache_key,
                 &field_locator,
-            );
+            )?;
 
-            output.insert(field_name.clone(), normalized);
+            if self.output_scalar.is_some() {
+                output.insert(field_name, normalized);
+            }
         }
 
         self.cache.insert(entity_key.to_string(), next_root);
 
-        Ok(NormalizationResult {
-            data: Value::Object(output),
-            changed: self.changed,
-            used_refs: self.used_refs,
-            snapshot: self.snapshot,
-        })
+        Ok(Value::Object(output))
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn normalize_field(
+    fn normalize_field<I: JsonInput<Scalar = S>>(
         &mut self,
         selection: &FieldSelection,
-        raw_value: &Value,
-        cached_value: Option<CacheValue>,
-        parent_record: &mut CacheRecord,
+        raw_value: Option<I>,
+        cached_value: Option<CacheValue<S>>,
+        parent_record: &mut CacheRecord<S>,
         parent_ref_key: &str,
         field_segment: &str,
         field_ref_key: &str,
-        has_field: bool,
         field_cache_key: &str,
         field_locator: &CacheLocator,
-    ) -> Value {
+    ) -> anyhow::Result<Value> {
+        let has_field = raw_value.is_some();
+        let raw_value = raw_value.filter(|value| !value.is_null());
         match &selection.kind {
             SelectionKind::Scalar(_) | SelectionKind::Enum(_) => {
+                let scalar = match raw_value {
+                    Some(value) => value
+                        .scalar_for_write(cached_value.as_ref().and_then(CacheValue::as_scalar))?,
+                    None => S::from_json(Value::Null),
+                };
                 let changed = has_field
                     && match cached_value {
-                        Some(CacheValue::Scalar(prev)) => prev != *raw_value,
+                        Some(CacheValue::Scalar(prev)) => prev != scalar,
                         Some(_) => true,
                         None => true,
                     };
                 if changed && selection.self_selection_name() != "__typename" {
                     self.changed.insert(field_ref_key.to_string());
                 }
-                parent_record.insert(
-                    field_cache_key.to_string(),
-                    CacheValue::Scalar(raw_value.clone()),
-                );
-                raw_value.clone()
+                let output = self.scalar_output(&scalar);
+                parent_record.insert(field_cache_key.to_string(), CacheValue::Scalar(scalar));
+                Ok(output)
             }
             SelectionKind::List(list_sel) => {
-                if raw_value.is_null() {
+                let Some(raw_value) = raw_value else {
                     let changed = has_field
                         && !matches!(cached_value, Some(CacheValue::Scalar(v)) if v.is_null());
                     if changed {
                         self.changed.insert(field_ref_key.to_string());
                     }
-                    parent_record
-                        .insert(field_cache_key.to_string(), CacheValue::Scalar(Value::Null));
-                    return Value::Null;
-                }
+                    parent_record.insert(
+                        field_cache_key.to_string(),
+                        CacheValue::Scalar(S::from_json(Value::Null)),
+                    );
+                    return Ok(Value::Null);
+                };
 
                 {
-                    let raw_list = raw_value.as_array().expect("response shape was validated");
+                    let length = raw_value.list_len()?.ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "expected list for field {}",
+                            selection.self_selection_name()
+                        )
+                    })?;
+                    if self.output_scalar.is_none()
+                        && matches!(
+                            list_sel.of_kind,
+                            SelectionKind::Scalar(_) | SelectionKind::Enum(_)
+                        )
+                        && let Some(scalar) = raw_value
+                            .scalar_list(cached_value.as_ref().and_then(CacheValue::as_scalar))?
+                    {
+                        let same = matches!(&cached_value, Some(CacheValue::Scalar(old)) if old.is_scalar_list() && old.same_list_item(&scalar));
+                        if !same {
+                            self.changed.insert(field_ref_key.to_owned());
+                        }
+                        parent_record.insert(
+                            field_cache_key.to_owned(),
+                            if same {
+                                cached_value.expect("matched previous scalar list")
+                            } else {
+                                CacheValue::Scalar(scalar)
+                            },
+                        );
+                        return Ok(Value::Null);
+                    }
                     let cached_list = match cached_value {
                         Some(CacheValue::List(items)) => Some(items),
                         _ => None,
                     };
                     let normalized = self.normalize_list(
                         list_sel,
-                        raw_list,
+                        raw_value,
+                        length,
                         cached_list,
                         parent_ref_key,
                         field_segment,
                         field_ref_key,
                         field_locator,
-                    );
+                    )?;
                     parent_record.insert(
                         field_cache_key.to_string(),
                         CacheValue::List(normalized.cache),
                     );
-                    Value::Array(normalized.output)
+                    Ok(Value::Array(normalized.output))
                 }
             }
             SelectionKind::Object(_) | SelectionKind::Union(_) | SelectionKind::Interface(_) => {
-                if raw_value.is_null() {
+                let Some(raw_obj) = raw_value else {
                     let changed = has_field
                         && !matches!(cached_value, Some(CacheValue::Scalar(v)) if v.is_null());
                     if changed {
                         self.changed.insert(field_ref_key.to_string());
                     }
-                    parent_record
-                        .insert(field_cache_key.to_string(), CacheValue::Scalar(Value::Null));
-                    return Value::Null;
-                }
-
-                let raw_obj = raw_value.as_object().expect("response shape was validated");
+                    parent_record.insert(
+                        field_cache_key.to_string(),
+                        CacheValue::Scalar(S::from_json(Value::Null)),
+                    );
+                    return Ok(Value::Null);
+                };
+                anyhow::ensure!(
+                    raw_obj.is_object(),
+                    "expected object for field {}",
+                    selection.self_selection_name()
+                );
 
                 let had_value = matches!(
                     &cached_value,
@@ -407,15 +510,20 @@ impl<'a> Normalizer<'a> {
                 let previous_was_object = matches!(&cached_value, Some(CacheValue::Object(_)));
                 let prev_typename = cached_value.as_ref().and_then(cached_typename_from_value);
 
-                let (value, cache_value, object_ref_key, entity_key, is_union_interface) = self
-                    .normalize_object_field(
-                        selection,
-                        raw_obj,
-                        cached_value,
-                        parent_ref_key,
-                        field_segment,
-                        field_locator.clone(),
-                    );
+                let ObjectNormalization {
+                    output,
+                    cache_value,
+                    object_ref_key,
+                    entity_key,
+                    is_union_interface,
+                } = self.normalize_object_field(
+                    selection,
+                    raw_obj,
+                    cached_value,
+                    parent_ref_key,
+                    field_segment,
+                    field_locator.clone(),
+                )?;
 
                 let ref_changed = match previous_ref {
                     Some(prev) => match &cache_value {
@@ -431,10 +539,7 @@ impl<'a> Normalizer<'a> {
                 }
 
                 if is_union_interface {
-                    let new_typename = raw_obj
-                        .get("__typename")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
+                    let new_typename = input_string(raw_obj.field("__typename")?)?;
                     if prev_typename != new_typename {
                         self.changed.insert(object_ref_key.clone());
                         if let Some(entity_key) = entity_key.clone() {
@@ -444,163 +549,176 @@ impl<'a> Normalizer<'a> {
                 }
 
                 parent_record.insert(field_cache_key.to_string(), cache_value);
-                value
+                Ok(output)
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn normalize_list(
+    fn normalize_list<I: JsonInput<Scalar = S>>(
         &mut self,
         list_sel: &shalom_core::operation::types::ListSelection,
-        raw_list: &[Value],
-        cached_list: Option<Vec<CacheValue>>,
+        raw_list: I,
+        length: usize,
+        cached_list: Option<Vec<CacheValue<S>>>,
         parent_ref_key: &str,
         field_segment: &str,
         field_ref_key: &str,
         list_locator: &CacheLocator,
-    ) -> ListNormalization {
-        let mut out = Vec::with_capacity(raw_list.len());
-        let mut new_cache_list = Vec::with_capacity(raw_list.len());
-        let mut structural_changed = cached_list.as_ref().map(Vec::len) != Some(raw_list.len());
-        let mut cached_items = cached_list.map(Vec::into_iter);
+    ) -> anyhow::Result<ListNormalization<S>> {
+        let mut out = Vec::new();
+        let window = self.root_window.take();
+        let sliced = window.is_some();
+        let range = window.unwrap_or(0..length);
+        anyhow::ensure!(
+            range.start <= range.end && range.end <= length,
+            "Invalid list window"
+        );
+        let mut new_cache_list = Vec::with_capacity(if sliced { range.len() } else { length });
+        let mut structural_changed = cached_list.as_ref().map(Vec::len) != Some(length);
+        let mut existing = cached_list.unwrap_or_default();
+        let mut cached_items = if sliced {
+            None
+        } else {
+            Some(std::mem::take(&mut existing).into_iter())
+        };
 
-        for (idx, raw_item) in raw_list.iter().enumerate() {
+        for idx in range.clone() {
+            let raw_item = raw_list.item(idx)?;
             let item_segment = format!("{}[{}]", field_segment, idx);
-            let item_cached = cached_items.as_mut().and_then(Iterator::next);
-            let previous_identity = (!structural_changed)
-                .then(|| {
-                    item_cached
-                        .as_ref()
-                        .map(|value| list_item_identity(value, idx))
-                })
-                .flatten();
+            let item_cached = if sliced {
+                existing.get(idx).cloned()
+            } else {
+                cached_items.as_mut().and_then(Iterator::next)
+            };
+            let previous = if structural_changed {
+                None
+            } else {
+                item_cached.as_ref().map(list_item_identity)
+            };
             let item_locator = list_locator.child_index(idx);
             let item_value = match &list_sel.of_kind {
                 SelectionKind::Scalar(_) | SelectionKind::Enum(_) => {
-                    new_cache_list.push(CacheValue::Scalar(raw_item.clone()));
-                    raw_item.clone()
+                    let scalar = raw_item
+                        .scalar_for_write(item_cached.as_ref().and_then(CacheValue::as_scalar))?;
+                    let output = self.scalar_output(&scalar);
+                    new_cache_list.push(CacheValue::Scalar(scalar));
+                    output
                 }
                 SelectionKind::Object(_)
                 | SelectionKind::Union(_)
                 | SelectionKind::Interface(_) => {
                     if raw_item.is_null() {
-                        new_cache_list.push(CacheValue::Scalar(Value::Null));
+                        new_cache_list.push(CacheValue::Scalar(S::from_json(Value::Null)));
                         Value::Null
                     } else {
-                        let raw_obj = raw_item.as_object().expect("response shape was validated");
-                        let (value, cache_value, _object_ref_key, _entity_key, _is_union_interface) =
-                            self.normalize_object_field(
-                                &FieldSelection::new(
-                                    selection_common_for_list_item(),
-                                    list_sel.of_kind.clone(),
-                                    Vec::new(),
-                                ),
-                                raw_obj,
-                                item_cached,
-                                parent_ref_key,
-                                &item_segment,
-                                item_locator.clone(),
-                            );
+                        anyhow::ensure!(
+                            raw_item.is_object(),
+                            "expected object for list item at {idx}"
+                        );
+                        let ObjectNormalization {
+                            output,
+                            cache_value,
+                            ..
+                        } = self.normalize_object_field(
+                            &FieldSelection::new(
+                                selection_common_for_list_item(),
+                                list_sel.of_kind.clone(),
+                                Vec::new(),
+                            ),
+                            raw_item,
+                            item_cached,
+                            parent_ref_key,
+                            &item_segment,
+                            item_locator.clone(),
+                        )?;
                         new_cache_list.push(cache_value);
-                        value
+                        output
                     }
                 }
                 SelectionKind::List(inner_list) => {
                     if raw_item.is_null() {
-                        new_cache_list.push(CacheValue::Scalar(Value::Null));
+                        new_cache_list.push(CacheValue::Scalar(S::from_json(Value::Null)));
                         Value::Null
                     } else {
-                        let inner_raw = raw_item.as_array().expect("response shape was validated");
+                        let inner_length = raw_item.list_len()?.ok_or_else(|| {
+                            anyhow::anyhow!("expected nested list for item at {idx}")
+                        })?;
                         let inner_cached = match item_cached {
                             Some(CacheValue::List(items)) => Some(items),
                             _ => None,
                         };
                         let item_ref_key = format!("{}.{}", parent_ref_key, item_segment);
-                        self.used_refs.insert(item_ref_key.clone());
+                        if self.output_scalar.is_some() {
+                            self.used_refs.insert(item_ref_key.clone());
+                        }
                         let normalized = self.normalize_list(
                             inner_list,
-                            inner_raw,
+                            raw_item,
+                            inner_length,
                             inner_cached,
                             parent_ref_key,
                             &item_segment,
                             &item_ref_key,
                             &item_locator,
-                        );
+                        )?;
                         new_cache_list.push(CacheValue::List(normalized.cache));
                         Value::Array(normalized.output)
                     }
                 }
             };
-            out.push(item_value);
-            if let Some(previous_identity) = previous_identity
-                && previous_identity
-                    != list_item_identity(
-                        new_cache_list.last().expect("list item was inserted"),
-                        idx,
-                    )
+            if self.output_scalar.is_some() {
+                out.push(item_value);
+            }
+            if let Some(previous) = previous
+                && previous
+                    != list_item_identity(new_cache_list.last().expect("list item was inserted"))
             {
                 structural_changed = true;
             }
         }
 
+        if sliced {
+            anyhow::ensure!(
+                range.start <= existing.len(),
+                "List windows must be contiguous"
+            );
+            let end = range.end.min(existing.len());
+            existing.splice(range.start..end, new_cache_list);
+            existing.truncate(length);
+            new_cache_list = existing;
+        }
         if structural_changed {
             self.changed.insert(field_ref_key.to_string());
         }
 
-        ListNormalization {
+        Ok(ListNormalization {
             output: out,
             cache: new_cache_list,
-        }
+        })
     }
 
-    fn normalize_object_field(
+    fn normalize_object_field<I: JsonInput<Scalar = S>>(
         &mut self,
         selection: &FieldSelection,
-        raw_obj: &Map<String, Value>,
-        cached_value: Option<CacheValue>,
+        raw_obj: I,
+        cached_value: Option<CacheValue<S>>,
         parent_ref_key: &str,
         field_segment: &str,
         object_locator: CacheLocator,
-    ) -> (Value, CacheValue, CacheKey, Option<CacheKey>, bool) {
-        let (typename, selections, is_union_interface) = match &selection.kind {
-            SelectionKind::Object(obj) => (
-                obj.common.schema_typename.clone(),
-                resolve_object_selections(&obj.common, &self.global_ctx),
-                false,
+    ) -> anyhow::Result<ObjectNormalization<S>> {
+        let (typename, is_union_interface) = match &selection.kind {
+            SelectionKind::Object(obj) => (obj.common.schema_typename.clone(), false),
+            SelectionKind::Union(_) | SelectionKind::Interface(_) => (
+                input_string(raw_obj.field("__typename")?)?
+                    .ok_or_else(|| anyhow::anyhow!("polymorphic selection missing __typename"))?,
+                true,
             ),
-            SelectionKind::Union(union) => {
-                let typename = raw_obj
-                    .get("__typename")
-                    .and_then(|v| v.as_str())
-                    .expect("response shape was validated")
-                    .to_string();
-                (
-                    typename.clone(),
-                    resolve_multitype_selections(&union.common.common, &typename, &self.global_ctx),
-                    true,
-                )
-            }
-            SelectionKind::Interface(interface) => {
-                let typename = raw_obj
-                    .get("__typename")
-                    .and_then(|v| v.as_str())
-                    .expect("response shape was validated")
-                    .to_string();
-                (
-                    typename.clone(),
-                    resolve_multitype_selections(
-                        &interface.common.common,
-                        &typename,
-                        &self.global_ctx,
-                    ),
-                    true,
-                )
-            }
             _ => unreachable!("normalize_object_field requires an object-like selection"),
         };
+        let plan = self.plans.object(selection, &typename, &self.global_ctx);
 
-        let id_value = raw_obj.get("id").and_then(coerce_id);
+        let id_value = raw_obj.field("id")?.map(I::id).transpose()?.flatten();
         let entity_key = id_value.map(|id| format!("{typename}:{id}"));
         let path_key = format!("{}.{}", parent_ref_key, field_segment);
         let object_ref_key = if is_union_interface || entity_key.is_none() {
@@ -608,12 +726,13 @@ impl<'a> Normalizer<'a> {
         } else {
             entity_key.clone().unwrap_or(path_key.clone())
         };
-        let observed_frags = selection_get_observed_fragments(selection, &self.global_ctx);
-        self.used_refs.insert(object_ref_key.clone());
+        if self.output_scalar.is_some() {
+            self.used_refs.insert(object_ref_key.clone());
+        }
 
         if is_union_interface || entity_key.is_none() {
-            self.cache
-                .record_ref(object_ref_key.clone(), object_locator.clone());
+            self.pending_refs
+                .push((object_ref_key.clone(), object_locator.clone()));
         }
 
         let cached_record = if let Some(key) = &entity_key {
@@ -636,7 +755,7 @@ impl<'a> Normalizer<'a> {
         if entity_key.is_some() {
             next_record.insert(
                 "__typename".to_string(),
-                CacheValue::Scalar(Value::String(typename.clone())),
+                CacheValue::Scalar(S::from_json(Value::String(typename))),
             );
         }
 
@@ -648,9 +767,9 @@ impl<'a> Normalizer<'a> {
             object_locator.clone()
         };
 
-        for selection in selections {
+        for selection in &plan.fields {
             let field_name = selection.self_selection_name().clone();
-            let raw_value = raw_obj.get(&field_name).unwrap_or(&Value::Null);
+            let raw_value = raw_obj.field(&field_name)?;
             let field_cache_key =
                 field_cache_key(&field_name, &selection.arguments, self.variables);
             let field_segment =
@@ -658,37 +777,40 @@ impl<'a> Normalizer<'a> {
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = next_record.remove(&field_cache_key);
             let field_locator = record_locator.child_field(field_cache_key.clone());
-            if field_name != "__typename" {
+            if self.output_scalar.is_some() && field_name != "__typename" {
                 self.used_refs.insert(field_ref_key.clone());
             }
 
             let normalized = self.normalize_field(
-                &selection,
+                selection,
                 raw_value,
                 cached_value,
                 &mut next_record,
                 &object_ref_key,
                 &field_segment,
                 &field_ref_key,
-                raw_obj.contains_key(&field_name),
                 &field_cache_key,
                 &field_locator,
-            );
+            )?;
 
-            output.insert(field_name.clone(), normalized);
+            if self.output_scalar.is_some() {
+                output.insert(field_name, normalized);
+            }
         }
 
         // Inject $FragmentName refs for each directly-used @observe fragment.
-        for frag_name in &observed_frags {
-            output.insert(
-                format!("${frag_name}"),
-                json!({
-                    "__shalom_observed_ref": {
-                        "observable_id": frag_name,
-                        "anchor": object_ref_key,
-                    }
-                }),
-            );
+        if self.output_scalar.is_some() {
+            for frag_name in &plan.observed {
+                output.insert(
+                    format!("${frag_name}"),
+                    json!({
+                        "__shalom_observed_ref": {
+                            "observable_id": frag_name,
+                            "anchor": object_ref_key,
+                        }
+                    }),
+                );
+            }
         }
 
         let cache_value = if let Some(entity_key) = entity_key.clone() {
@@ -701,41 +823,63 @@ impl<'a> Normalizer<'a> {
             CacheValue::Object(next_record)
         };
 
-        (
-            Value::Object(output),
+        Ok(ObjectNormalization {
+            output: Value::Object(output),
             cache_value,
             object_ref_key,
             entity_key,
             is_union_interface,
-        )
+        })
     }
 }
 
-fn coerce_id(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
+pub(crate) fn operation_root(op_ctx: &SharedOpCtx) -> &'static str {
+    match op_ctx.op_type() {
+        shalom_core::operation::types::OperationType::Query => "ROOT_QUERY",
+        shalom_core::operation::types::OperationType::Mutation => "ROOT_MUTATION",
+        shalom_core::operation::types::OperationType::Subscription => "ROOT_SUBSCRIPTION",
     }
 }
 
-fn cached_typename_from_value(value: &CacheValue) -> Option<String> {
+fn input_string<I: JsonInput>(value: Option<I>) -> anyhow::Result<Option<String>> {
+    Ok(value.map(I::string).transpose()?.flatten())
+}
+
+fn cached_typename_from_value<S: CacheScalar>(value: &CacheValue<S>) -> Option<String> {
     match value {
         CacheValue::Ref(key) => key.split(':').next().map(|s| s.to_string()),
         CacheValue::Object(record) => record.get("__typename").and_then(|value| match value {
-            CacheValue::Scalar(Value::String(s)) => Some(s.clone()),
+            CacheValue::Scalar(scalar) => scalar.string(),
             _ => None,
         }),
         CacheValue::Scalar(_) | CacheValue::List(_) => None,
     }
 }
 
-fn list_item_identity(value: &CacheValue, idx: usize) -> String {
+enum ListItemIdentity<S> {
+    Ref(CacheKey),
+    Scalar(S),
+    Object,
+    List,
+}
+
+impl<S: CacheScalar> PartialEq for ListItemIdentity<S> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ref(left), Self::Ref(right)) => left == right,
+            (Self::Scalar(left), Self::Scalar(right)) => left.same_list_item(right),
+            (Self::Object, Self::Object) | (Self::List, Self::List) => true,
+            _ => false,
+        }
+    }
+}
+
+fn list_item_identity<S: Clone>(value: &CacheValue<S>) -> ListItemIdentity<S> {
     match value {
-        CacheValue::Ref(key) => key.clone(),
-        CacheValue::Scalar(value) => value.to_string(),
-        CacheValue::Object(_) => format!("inline:{idx}"),
-        CacheValue::List(_) => format!("list:{idx}"),
+        CacheValue::Ref(key) => ListItemIdentity::Ref(key.clone()),
+        CacheValue::Scalar(value) => ListItemIdentity::Scalar(value.clone()),
+        CacheValue::Object(_) => ListItemIdentity::Object,
+        CacheValue::List(_) => ListItemIdentity::List,
     }
 }
 
@@ -746,7 +890,15 @@ fn selection_common_for_list_item() -> shalom_core::operation::types::FieldSelec
     }
 }
 
-struct ListNormalization {
+struct ListNormalization<S> {
     output: Vec<Value>,
-    cache: Vec<CacheValue>,
+    cache: Vec<CacheValue<S>>,
+}
+
+struct ObjectNormalization<S> {
+    output: Value,
+    cache_value: CacheValue<S>,
+    object_ref_key: CacheKey,
+    entity_key: Option<CacheKey>,
+    is_union_interface: bool,
 }
