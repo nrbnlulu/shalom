@@ -1,5 +1,42 @@
 # Benchmarks
 
+## Stock Dart: opaque batches
+
+This comparison uses `ShalomRuntimeClient.writeOperation` and `request` on
+both backends. Each write changes the first title in a complete response
+containing items, tags and shared owners. The measurement ends when all ten
+watchers receive the new value. The benchmark decoder wraps the result as a
+model; it does not measure construction of an entire generated model graph.
+
+| Items | Default FRB | `useOpaqueCache: true` |
+|---:|---:|---:|
+| 1,000 | 163 ms | 22 ms |
+| 10,000 | 3,423 ms | 435 ms |
+
+Faster delivery does not imply shorter isolate pauses: at 10,000 items the
+p95 longest timer gap was **250 ms opaque vs 132 ms default**. Encoding
+structure and building a complete shared projection still have synchronous
+costs. The backend is opt-in. These are Linux standalone AOT results on a
+Core Ultra 7 255HX (CPUs 0–7), release Rust, stock Dart 3.15.0-118.1.beta;
+medians of three fresh process medians, five measured updates after three
+warm-ups. The timer figure is the median of the three run-level p95s.
+
+Reproduce on Linux from the repository root:
+
+```bash
+cargo build --locked --release -j 2 -p shalom_ffi
+lib="$PWD/target/release/libshalom_ffi.so"
+cd dart/shalom
+dart pub get
+dart compile aot-snapshot benchmark/opaque_batch.dart -o /tmp/opaque.aot
+for mode in --frb --batch; do
+  BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=5 \
+    dartaotruntime /tmp/opaque.aot "$lib" "$mode"
+done
+```
+
+## Dart client CI measurements
+
 The **Dart client** CodSpeed job measures elapsed time from a changed write
 through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
 compiles Shalom and the Dart fixture ahead of time, starts a client per size,
@@ -13,6 +50,8 @@ the p95 of the longest gap seen by a 1 ms isolate timer during each write.
 These two diagnostics come from Dart itself. They are separate from the
 CodSpeed walltime measurement, which includes the pipe round trip. The Rust
 CPU simulation job continues to measure normalization and reads in isolation.
+
+## Ferry comparison
 
 This page compares Shalom's Rust normalized cache with the normalized cache
 of [Ferry](https://github.com/gql-dart/ferry) (`ferry_cache`), the most widely

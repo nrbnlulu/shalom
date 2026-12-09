@@ -50,6 +50,7 @@ extension type HasFavoriteToyFragRef.fromInput(
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: HasFavoriteToyFragData.fromShalomValue,
+      jsonDecoder: HasFavoriteToyFragData.fromCache,
     );
   }
 
@@ -59,6 +60,7 @@ extension type HasFavoriteToyFragRef.fromInput(
     return client.subscribeToFragment<HasFavoriteToyFragData>(
       ref: _inner,
       decoder: HasFavoriteToyFragData.fromShalomValue,
+      jsonDecoder: HasFavoriteToyFragData.fromCache,
     );
   }
 }

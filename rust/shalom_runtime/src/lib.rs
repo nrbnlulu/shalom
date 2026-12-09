@@ -2,6 +2,7 @@ mod background;
 pub mod cache;
 pub mod execution;
 pub mod gc;
+pub mod json_value;
 pub mod normalization;
 pub mod read;
 mod ref_tracking;

@@ -39,6 +39,32 @@ flutter pub add shalom shalom_flutter shalom_annotations
 - `package:shalom_annotations` provides `@Query`, `@Mutation`,
   `@Subscription`, and `@Fragment`, which the codegen scans for.
 
+## Native opaque cache
+
+On native Dart and Flutter, opt into `useOpaqueCache` when creating a client
+with the matching Shalom native library:
+
+```dart
+await ShalomRuntimeClient.initFlutterRustBridge();
+final client = ShalomRuntimeClient.create(
+  schemaSdl: schema,
+  link: link,
+  useOpaqueCache: true,
+);
+```
+
+`client.usesOpaqueCache` reports the backend actually selected. You can also
+set the default with `--dart-define=SHALOM_OPAQUE_CACHE=true`. No custom Dart
+SDK or Cargo feature is required. Web and older native libraries use the
+existing bridge. Regenerate operation and fragment classes with the matching
+CLI to decode shared projections directly.
+
+The opaque backend keeps scalar values in immutable chunks on the calling
+isolate. Rust owns normalized records, references, and the index used to
+notify observers. Equivalent active observers share a projected result.
+For large updates, delivery to all observers can be quicker even when the
+longest individual isolate pause is longer; see [benchmarks](benchmarks.md).
+
 ## Web setup
 
 Shalom's Rust runtime runs as WebAssembly in the browser. Use Flutter's
