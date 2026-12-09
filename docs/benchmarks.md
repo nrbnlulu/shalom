@@ -35,6 +35,22 @@ for mode in --frb --batch; do
 done
 ```
 
+## Dart client CI measurements
+
+The **Dart client** CodSpeed job measures elapsed time from a changed write
+through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
+compiles Shalom and the Dart fixture ahead of time, starts a client per size,
+warms it with three writes, then measures ten more. The Python CodSpeed
+fixture times a command and acknowledgment over a pipe to the warm Dart
+process; each watcher must receive the new revision exactly once. Build time,
+client startup, registration, and teardown are excluded.
+
+The Actions step summary also reports the Dart-side median delivery time and
+the p95 of the longest gap seen by a 1 ms isolate timer during each write.
+These two diagnostics come from Dart itself. They are separate from the
+CodSpeed walltime measurement, which includes the pipe round trip. The Rust
+CPU simulation job continues to measure normalization and reads in isolation.
+
 ## Ferry comparison
 
 This page compares Shalom's Rust normalized cache with the normalized cache
