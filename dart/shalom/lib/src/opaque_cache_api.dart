@@ -3,7 +3,7 @@ import 'shalom_core_base.dart';
 /// Used by mutation receipts to release owner-local replay history when
 /// their rollback capability is explicitly released or garbage collected.
 abstract interface class OptimisticLeaseOwner {
-  void releaseOptimisticLease(BigInt writeId);
+  void releaseOptimistic(BigInt writeId);
 }
 
 /// Only the observer which initiated a network write receives its response

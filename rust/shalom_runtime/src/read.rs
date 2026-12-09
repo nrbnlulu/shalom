@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -152,21 +151,10 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
     ) -> anyhow::Result<O::Value> {
-        let cached_value: Cow<'_, CacheValue<S>> =
-            if let Some(locator) = self.cache.ref_locator(root_ref) {
-                match self.cache.resolve_locator_ref(locator) {
-                    Some(value) => Cow::Borrowed(value),
-                    None => {
-                        missing_refs.insert(root_ref.to_string());
-                        return self.output.json(Value::Null);
-                    }
-                }
-            } else if self.cache.get(root_ref).is_some() {
-                Cow::Owned(CacheValue::Ref(root_ref.to_string()))
-            } else {
-                missing_refs.insert(root_ref.to_string());
-                return self.output.json(Value::Null);
-            };
+        let Some(cached_value) = self.cache.fragment_anchor(root_ref) else {
+            missing_refs.insert(root_ref.to_string());
+            return self.output.json(Value::Null);
+        };
 
         self.read_root_object(
             plans,

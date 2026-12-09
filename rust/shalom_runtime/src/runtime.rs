@@ -984,6 +984,11 @@ impl ShalomRuntime {
         Ok(id)
     }
 
+    /// Keep the optimistic result and discard this ID's rollback snapshot.
+    pub fn release_optimistic(&self, id: OptimisticWriteId) {
+        self.optimistic_writes.lock().remove(&id);
+    }
+
     /// Undo a previous `write_optimistic` call: restores all snapshotted cache
     /// keys to their pre-write values and notifies affected subscribers.
     /// No-op if `id` is not found (already rolled back or never written).
@@ -1229,6 +1234,7 @@ impl ShalomRuntime {
         S: crate::json_value::CacheScalar,
         O: crate::json_value::JsonOutput<S>,
     {
+        plans.bind_registry(&self.cache_generation);
         let reader = CacheReader::with_output(self.engine.global_ctx(), cache, variables, output);
         match anchor {
             Some(key) => {
@@ -1248,6 +1254,7 @@ impl ShalomRuntime {
         input: I,
         plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
+        plans.bind_registry(&self.cache_generation);
         let ctx = self.engine.global_ctx();
         let (root, selections) = if let Some(key) = anchor {
             let fragment = self.fragment_by_name(op_name)?;
@@ -1274,6 +1281,7 @@ impl ShalomRuntime {
         range: std::ops::Range<usize>,
         plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
+        plans.bind_registry(&self.cache_generation);
         crate::normalization::Normalizer::write_window(
             self.engine.global_ctx(),
             cache,

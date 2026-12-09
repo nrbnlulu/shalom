@@ -1,6 +1,10 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 
 use serde_json::{Map, Value};
 
@@ -12,9 +16,10 @@ use shalom_core::{
 };
 
 /// Isolate-local field lookup recipes. Never store payloads, argument values
-/// or handles here. The owner replaces this table on schema invalidation.
+/// or handles here. Caller-owned cache operations bind this table to their registry.
 #[derive(Default)]
 pub struct SelectionPlans {
+    registry: RefCell<Option<(Weak<AtomicU64>, u64)>>,
     objects: RefCell<HashMap<usize, ObjectPlans>>,
 }
 
@@ -30,6 +35,19 @@ pub struct SelectionPlan {
 }
 
 impl SelectionPlans {
+    pub(crate) fn bind_registry(&self, registry: &Arc<AtomicU64>) {
+        let generation = registry.load(Ordering::Relaxed);
+        let identity = Arc::downgrade(registry);
+        let mut previous = self.registry.borrow_mut();
+        if previous
+            .as_ref()
+            .is_none_or(|(old, version)| !old.ptr_eq(&identity) || *version != generation)
+        {
+            self.objects.borrow_mut().clear();
+            *previous = Some((identity, generation));
+        }
+    }
+
     pub fn object(
         &self,
         selection: &FieldSelection,

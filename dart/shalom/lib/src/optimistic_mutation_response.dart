@@ -11,7 +11,7 @@ import 'opaque_cache_api.dart' show OptimisticLeaseOwner;
 class OptimisticMutationResponse<T> {
   static final _leases =
       Finalizer<(WeakReference<OptimisticLeaseOwner>, BigInt)>(
-        (token) => token.$1.target?.releaseOptimisticLease(token.$2),
+        (token) => token.$1.target?.releaseOptimistic(token.$2),
       );
   OptimisticMutationResponse({
     required this.response,
@@ -40,10 +40,8 @@ class OptimisticMutationResponse<T> {
   /// the client to reclaim the optimistic checkpoint and replay history.
   void release() {
     if (_released || _rolledBack) return;
-    if (client case final OptimisticLeaseOwner owner) {
-      owner.releaseOptimisticLease(writeId);
-      _leases.detach(this);
-    }
+    client.releaseOptimistic(writeId);
+    _leases.detach(this);
     _released = true;
   }
 

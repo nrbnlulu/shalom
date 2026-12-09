@@ -3202,3 +3202,63 @@ fn partial_fragment_replacement_invalidates_plans_even_on_registration_error() {
     assert!(rt.register_operation("fragment A on User { age } fragment User on User { ...A } query Bad { user { ...User } }").is_err());
     assert!(rt.cache_generation() > before);
 }
+
+#[test]
+fn reusable_plans_follow_fragment_replacements_for_reads_writes_and_windows() {
+    let (rt, _) = build_ctx(
+        "type Query { users: [User!]! } type User { id: ID!, name: String!, age:Int }",
+        "query Initial {users{id}}",
+    );
+    rt.register_operation("fragment A on User { id } query Q {users { ...A }}")
+        .unwrap();
+    let mut stage = shalom_runtime::cache::NormalizedCache::default();
+    let plans = shalom_runtime::selection::SelectionPlans::default();
+    let data = json!({"users":[{"id":"1","name":"Alice","age":37}]});
+    rt.write_operation_to_cache(&mut stage, "Q", None, None, &data, &plans)
+        .unwrap();
+    let read = || {
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans,
+        )
+        .unwrap()
+    };
+    assert_eq!(read().data, json!({"users":[{"id":"1"}]}));
+    rt.register_fragment("fragment A on User { name }").unwrap();
+    assert!(!read().missing_refs.is_empty());
+    rt.write_operation_to_cache(&mut stage, "Q", None, None, &data, &plans)
+        .unwrap();
+    assert_eq!(
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans
+        )
+        .unwrap()
+        .data,
+        json!({"users":[{"id":"1","name":"Alice"}]})
+    );
+    rt.register_fragment("fragment A on User { age }").unwrap();
+    rt.write_operation_window(&mut stage, "Q", None, &data, 0..1, &plans)
+        .unwrap();
+    assert_eq!(
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans
+        )
+        .unwrap()
+        .data,
+        json!({"users":[{"id":"1","age":37}]})
+    );
+}

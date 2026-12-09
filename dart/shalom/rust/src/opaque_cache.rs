@@ -279,7 +279,13 @@ impl Owner {
         Value::Array(
             self.deps
                 .iter()
-                .filter(|(_, deps)| !deps.is_disjoint(changed))
+                .filter(|(id, deps)| {
+                    !deps.is_disjoint(changed)
+                        || self
+                            .backing_keys
+                            .get(id)
+                            .is_some_and(|key| changed.contains(key))
+                })
                 .map(|(id, _)| json!(id))
                 .collect(),
         )
@@ -449,14 +455,7 @@ impl Owner {
                 };
                 Value::Null
             }
-            "hasAnchor" => json!(
-                self.cache.get(&c.name).is_some()
-                    || self
-                        .cache
-                        .ref_locator(&c.name)
-                        .and_then(|loc| self.cache.resolve_locator_ref(loc))
-                        .is_some()
-            ),
+            "hasAnchor" => json!(self.cache.fragment_anchor(&c.name).is_some()),
             "keys" => json!(self.cache.keys().collect::<Vec<_>>()),
             "deps" => json!(
                 self.deps

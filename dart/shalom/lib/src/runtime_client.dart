@@ -324,6 +324,11 @@ class ShalomRuntimeClient {
     data: data.toShalomValue(),
   );
 
+  /// Keep an optimistic write and release its rollback state. Idempotent.
+  /// A later [rollbackOptimistic] with this ID does nothing.
+  void releaseOptimistic(BigInt writeId) =>
+      rs_runtime.releaseOptimistic(handle: _handle, writeId: writeId);
+
   /// Undo a previous [writeOptimistic] call, restoring the cache to its
   /// pre-write state and re-notifying affected subscribers.  Idempotent — safe
   /// to call more than once for the same [writeId].

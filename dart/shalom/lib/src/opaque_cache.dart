@@ -658,7 +658,11 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
         final group = _byId[id];
         if (group == null) continue;
         try {
-          _refresh(group, delivery: identical(group, source) ? delivery : null);
+          _refresh(
+            group,
+            compare: group.anchor != null,
+            delivery: identical(group, source) ? delivery : null,
+          );
         } catch (error, stack) {
           group.current = null;
           for (final listener in group.listeners.values) {

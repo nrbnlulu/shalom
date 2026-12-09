@@ -428,12 +428,11 @@ impl<S: CacheScalar> Normalizer<'_, S> {
                     Some(value) => value.scalar()?,
                     None => S::from_json(Value::Null),
                 };
-                let changed = has_field
-                    && match cached_value {
-                        Some(CacheValue::Scalar(prev)) => prev != scalar,
-                        Some(_) => true,
-                        None => true,
-                    };
+                let changed = match cached_value {
+                    Some(CacheValue::Scalar(prev)) => prev != scalar,
+                    Some(_) => true,
+                    None => has_field,
+                };
                 if changed && selection.self_selection_name() != "__typename" {
                     self.changed.insert(field_ref_key.to_string());
                 }
@@ -443,8 +442,11 @@ impl<S: CacheScalar> Normalizer<'_, S> {
             }
             SelectionKind::List(list_sel) => {
                 let Some(raw_value) = raw_value else {
-                    let changed = has_field
-                        && !matches!(cached_value, Some(CacheValue::Scalar(v)) if v.is_null());
+                    let changed = match cached_value {
+                        Some(CacheValue::Scalar(v)) => !v.is_null(),
+                        Some(_) => true,
+                        None => has_field,
+                    };
                     if changed {
                         self.changed.insert(field_ref_key.to_string());
                     }
@@ -486,8 +488,11 @@ impl<S: CacheScalar> Normalizer<'_, S> {
             }
             SelectionKind::Object(_) | SelectionKind::Union(_) | SelectionKind::Interface(_) => {
                 let Some(raw_obj) = raw_value else {
-                    let changed = has_field
-                        && !matches!(cached_value, Some(CacheValue::Scalar(v)) if v.is_null());
+                    let changed = match cached_value {
+                        Some(CacheValue::Scalar(v)) => !v.is_null(),
+                        Some(_) => true,
+                        None => has_field,
+                    };
                     if changed {
                         self.changed.insert(field_ref_key.to_string());
                     }

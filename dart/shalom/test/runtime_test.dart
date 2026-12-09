@@ -441,6 +441,18 @@ void main() {
         client.writeJsonOperation(name: 'AllUsers', data: {'users': bad}),
         throwsA(anything),
       );
+      // This snapshot is valid Dart JSON. Early windows change records;
+      // the last item fails the Rust object selection, before publication.
+      final malformed = <Object?>[
+        for (final row in users) {...row, 'name': 'staged'},
+      ]..last = 'not a User';
+      await expectLater(
+        client.writeJsonOperation(name: 'AllUsers', data: {'users': malformed}),
+        throwsA(anything),
+      );
+      expect(await client.readJsonOperation(name: 'AllUsers'), {
+        'users': users,
+      });
       users[0] = {'id': '0', 'name': 'new'};
       final pending = client.writeJsonOperation(
         name: 'AllUsers',

@@ -112,6 +112,22 @@ impl NormalizedCache {
 }
 
 impl<S: CacheScalar> NormalizedCache<S> {
+    /// A locator may survive replacement of a nullable field with null.
+    /// Only a live value can serve as the root of a fragment read/watch.
+    pub fn fragment_anchor(&self, key: &str) -> Option<std::borrow::Cow<'_, CacheValue<S>>> {
+        use std::borrow::Cow;
+        if let Some(locator) = self.ref_locator(key) {
+            match self.resolve_locator_ref(locator)? {
+                CacheValue::Scalar(value) if value.is_null() => None,
+                CacheValue::Ref(entity) if self.get(entity).is_none() => None,
+                value => Some(Cow::Borrowed(value)),
+            }
+        } else {
+            self.get(key)
+                .map(|_| Cow::Owned(CacheValue::Ref(key.to_owned())))
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.ref_index.clear();

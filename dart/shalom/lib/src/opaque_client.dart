@@ -200,6 +200,7 @@ class _OpaqueClient extends ShalomRuntimeClient
       );
     } on FormatException catch (error) {
       if (!error.message.contains('observed fragment ref')) rethrow;
+      if (current?.call() == false) return;
       _write(name, data, variables, delivery: delivery);
     }
   }
@@ -295,7 +296,7 @@ class _OpaqueClient extends ShalomRuntimeClient
   }
 
   @override
-  void releaseOptimisticLease(BigInt writeId) {
+  void releaseOptimistic(BigInt writeId) {
     if (_disposed) return;
     final index = _journal.indexWhere((entry) => entry.optimistic == writeId);
     if (index == -1) return;
@@ -517,6 +518,7 @@ class _OpaqueClient extends ShalomRuntimeClient
                 if (current()) needsNetworkResult = false;
               case GraphQLError(:final errors, :final extensions):
                 failed = true;
+                needsNetworkResult = true;
                 unawaited(network?.cancel());
                 controller.add(
                   GraphQLError(errors: errors, extensions: extensions),
@@ -527,6 +529,7 @@ class _OpaqueClient extends ShalomRuntimeClient
           } catch (e) {
             if (!current()) return;
             failed = true;
+            needsNetworkResult = true;
             unawaited(network?.cancel());
             controller.add(
               LinkExceptionResponse([
