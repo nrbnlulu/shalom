@@ -64,13 +64,14 @@ class _OpaqueClient extends ShalomRuntimeClient
 
   static JsonObject? _vars(ShalomJsonValue? value) =>
       value?.toJsonValue() as JsonObject?;
-  static Object? _mutable(Object? value) {
-    if (value is List) return value.map(_mutable).toList();
-    if (value is JsonObject) {
-      return value.map((key, item) => MapEntry(key, _mutable(item)));
-    }
-    return value;
-  }
+  static JsonObject? _requestVars(
+    ShalomJsonValue? variables,
+    JsonObject? jsonVariables,
+  ) => variables != null
+      ? _vars(variables)
+      : jsonVariables == null
+      ? null
+      : _copy(jsonVariables);
 
   static JsonObject _copy(JsonObject value) => immutableCacheData(value);
 
@@ -132,18 +133,33 @@ class _OpaqueClient extends ShalomRuntimeClient
     JsonObject? variables, {
     String? anchor,
     BigInt? optimistic,
+    NetworkDelivery? delivery,
   }) {
     final keep = optimistic != null || _journal.isNotEmpty;
     var payload = keep ? _copy(data) : data;
     final vars = keep && variables != null ? _copy(variables) : variables;
     _record(() {
       try {
-        cache.write(name, payload, variables: vars, fragmentAnchor: anchor);
+        cache.write(
+          name,
+          payload,
+          variables: vars,
+          fragmentAnchor: anchor,
+          delivery: delivery,
+        );
       } on FormatException catch (error) {
         if (!error.message.contains('observed fragment ref')) rethrow;
         payload = _copy(_resolve(payload, {}, 0) as JsonObject);
-        cache.write(name, payload, variables: vars, fragmentAnchor: anchor);
+        cache.write(
+          name,
+          payload,
+          variables: vars,
+          fragmentAnchor: anchor,
+          delivery: delivery,
+        );
       }
+      // A journal replay is a cache change, not another network response.
+      delivery = null;
     }, optimistic);
   }
 
@@ -152,10 +168,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     required String name,
     JsonObject? variables,
   }) async {
-    final value =
-        cache.observedResult(name, variables) ??
-        cache.read(name, variables: variables);
-    return _mutable(value) as JsonObject?;
+    return cache.read(name, variables: variables);
   }
 
   @override
@@ -170,10 +183,11 @@ class _OpaqueClient extends ShalomRuntimeClient
     JsonObject data,
     JsonObject? variables, {
     bool Function()? current,
+    NetworkDelivery? delivery,
   }) async {
     _live();
     if (_journal.isNotEmpty) {
-      _write(name, data, variables);
+      _write(name, data, variables, delivery: delivery);
       return;
     }
     try {
@@ -182,10 +196,11 @@ class _OpaqueClient extends ShalomRuntimeClient
         data,
         variables: variables,
         current: current,
+        delivery: delivery,
       );
     } on FormatException catch (error) {
       if (!error.message.contains('observed fragment ref')) rethrow;
-      _write(name, data, variables);
+      _write(name, data, variables, delivery: delivery);
     }
   }
 
@@ -197,9 +212,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     ShalomJsonValue? variables,
   }) async {
     final vars = _vars(variables);
-    final data =
-        (jsonDecoder != null ? cache.observedResult(name, vars) : null) ??
-        cache.read(name, variables: vars);
+    final data = cache.read(name, variables: vars);
     if (data == null) return null;
     return jsonDecoder != null
         ? jsonDecoder(data)
@@ -305,7 +318,8 @@ class _OpaqueClient extends ShalomRuntimeClient
     required String name,
     ShalomJsonValue? variables,
   }) async {
-    final vars = _vars(variables);
+    final provided = _vars(variables);
+    final vars = provided != null && provided.isNotEmpty ? provided : null;
     final sets = <String, JsonObject?>{jsonEncode(vars): vars};
     for (final observer in _observers.values.toList()) {
       if (observer.anchor != null || observer.name != name) continue;
@@ -362,7 +376,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     Duration? autoRefetch,
   }) => _observeOwner(
     name,
-    jsonVariables == null ? _vars(variables) : _copy(jsonVariables),
+    _requestVars(variables, jsonVariables),
     null,
     jsonDecoder ?? (data) => decoder(shalomJsonValue(data)),
     cacheFirst: executionPolicy == .cacheFirst,
@@ -421,18 +435,24 @@ class _OpaqueClient extends ShalomRuntimeClient
       vars,
       anchor,
     );
-    StreamSubscription<JsonObject>? values;
+    StreamSubscription<GraphQLData<JsonObject>>? values;
     StreamSubscription<void>? network;
     Timer? timer;
     var stopped = false;
     var serial = 0;
-    var needsRecovery = false;
+    var needsNetworkResult = true;
     late int generation;
     bool active() => !stopped && !_disposed && generation == _generation;
-    void emit(JsonObject data) {
+    void emit(GraphQLData<JsonObject> event) {
       if (!active()) return;
       try {
-        controller.add(GraphQLData(data: decode(data)));
+        controller.add(
+          GraphQLData(
+            data: decode(event.data),
+            errors: event.errors,
+            extensions: event.extensions,
+          ),
+        );
       } catch (error, stack) {
         controller.addError(error, stack);
       }
@@ -462,7 +482,7 @@ class _OpaqueClient extends ShalomRuntimeClient
       void error(List<Exception> errors) {
         if (!current() || failed) return;
         failed = true;
-        needsRecovery = true;
+        needsNetworkResult = true;
         unawaited(network?.cancel());
         controller.add(LinkExceptionResponse(errors));
         if (retry != null) timer = Timer(retry, fetch);
@@ -476,20 +496,25 @@ class _OpaqueClient extends ShalomRuntimeClient
           if (!current() || failed) return;
           try {
             switch (_response(event)) {
-              case GraphQLData(:final data):
-                final before = needsRecovery
-                    ? cache.observedResult(name, vars)
-                    : null;
-                await _writeAsync(name, data, vars, current: current);
-                if (!current()) return;
-                // An unchanged first network result, or recovery after an
-                // error, still needs one event for the originating observer.
-                if (needsRecovery &&
-                    before != null &&
-                    identical(before, cache.observedResult(name, vars))) {
-                  emit(before);
-                }
-                needsRecovery = false;
+              case final GraphQLData<JsonObject> response:
+                final deliver =
+                    needsNetworkResult ||
+                    response.errors != null ||
+                    response.extensions != null;
+                await _writeAsync(
+                  name,
+                  response.data,
+                  vars,
+                  current: current,
+                  delivery: deliver
+                      ? (
+                          observer: observer.id,
+                          errors: response.errors,
+                          extensions: response.extensions,
+                        )
+                      : null,
+                );
+                if (current()) needsNetworkResult = false;
               case GraphQLError(:final errors, :final extensions):
                 failed = true;
                 unawaited(network?.cancel());
@@ -536,10 +561,21 @@ class _OpaqueClient extends ShalomRuntimeClient
         try {
           _live();
           generation = _generation;
+          if (replaces != null &&
+              !identical(_observers[replaces.id], replaces)) {
+            throw StateError(
+              'Fragment observer ${replaces.id} has already been replaced',
+            );
+          }
           _observers[observer.id] = observer;
           var skipReplay = false;
           values = cache
-              .watch(name, variables: vars, fragmentAnchor: anchor)
+              .watch(
+                name,
+                observer: observer.id,
+                variables: vars,
+                fragmentAnchor: anchor,
+              )
               .listen(
                 (data) {
                   if (skipReplay) {
@@ -569,7 +605,8 @@ class _OpaqueClient extends ShalomRuntimeClient
                 onDone: stop,
               );
           skipReplay = !cacheFirst && cache.observedResult(name, vars) != null;
-          needsRecovery = skipReplay;
+          needsNetworkResult =
+              !cacheFirst || cache.observedResult(name, vars) == null;
           if (anchor == null) {
             observer.refetch = () => unawaited(fetch());
             unawaited(fetch());
@@ -594,9 +631,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     JsonObject? jsonVariables,
     RetryDelay retryDelay = const RetryDelay.disabled(),
   }) async {
-    final vars = jsonVariables == null
-        ? _vars(variables)
-        : _copy(jsonVariables);
+    final vars = _requestVars(variables, jsonVariables);
     final request = cache.requestFor(name, vars);
     final generation = _generation;
     final cancel = Completer<void>();
@@ -620,7 +655,16 @@ class _OpaqueClient extends ShalomRuntimeClient
               ),
             ]);
           }
-          response = _response(iterator.current);
+          try {
+            response = _response(iterator.current);
+          } catch (e) {
+            return LinkExceptionResponse([
+              ShalomTransportException(
+                message: '$e',
+                code: 'RESPONSE_DECODE_ERROR',
+              ),
+            ]);
+          }
         } catch (e) {
           response = LinkExceptionResponse([
             e is Exception ? e : Exception('$e'),

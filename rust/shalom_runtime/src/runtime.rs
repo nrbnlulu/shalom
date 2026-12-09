@@ -437,16 +437,7 @@ impl ShalomRuntime {
     /// Pre-register an operation SDL by name. Must be called before `request`.
     pub fn register_operation(&self, document: &str) -> anyhow::Result<SharedOpCtx> {
         let path = PathBuf::from("registered.graphql");
-        let ctx = self.engine.global_ctx();
-        let fragments = ctx.fragments();
-        register_fragments_from_document(&ctx, document, &path, true)?;
-        let replaced_fragment = fragments.into_iter().any(|(name, old)| {
-            ctx.get_fragment(&name)
-                .is_some_and(|new| !Arc::ptr_eq(&old, &new))
-        });
-        if replaced_fragment {
-            self.invalidate_cache();
-        }
+        let replaced_fragment = self.register_document_fragments(document, &path)?;
         let operations = parse_document(&self.engine.global_ctx(), document, &path)?;
         if operations.is_empty() {
             return Err(anyhow::anyhow!("no operations found in document"));
@@ -470,12 +461,24 @@ impl ShalomRuntime {
     /// Pre-register a fragment SDL by name. Must be called before `observe_fragment`.
     pub fn register_fragment(&self, document: &str) -> anyhow::Result<()> {
         let path = PathBuf::from("registered_fragment.graphql");
-        let is_overwrite = is_fragment_overwrite(&self.engine.global_ctx(), document);
-        register_fragments_from_document(&self.engine.global_ctx(), document, &path, true)?;
-        if is_overwrite {
+        self.register_document_fragments(document, &path)
+            .map(|_| ())
+    }
+
+    fn register_document_fragments(&self, document: &str, path: &PathBuf) -> anyhow::Result<bool> {
+        let ctx = self.engine.global_ctx();
+        let fragments = ctx.fragments();
+        let registration = register_fragments_from_document(&ctx, document, path, true);
+        let replaced_fragment = fragments.into_iter().any(|(name, old)| {
+            ctx.get_fragment(&name)
+                .is_some_and(|new| !Arc::ptr_eq(&old, &new))
+        });
+        if replaced_fragment {
             self.invalidate_cache();
         }
-        Ok(())
+        // A later definition can fail after earlier replacements were installed.
+        registration?;
+        Ok(replaced_fragment)
     }
 
     /// Replace the GraphQL schema with a freshly parsed one.
@@ -1220,17 +1223,18 @@ impl ShalomRuntime {
         anchor: Option<&str>,
         variables: Option<&Map<String, Value>>,
         output: O,
-        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+        plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<crate::read::ReadResult<O::Value>>
     where
         S: crate::json_value::CacheScalar,
         O: crate::json_value::JsonOutput<S>,
     {
-        let reader = CacheReader::with_output(self.engine.global_ctx(), cache, variables, output)
-            .with_plans(plans);
+        let reader = CacheReader::with_output(self.engine.global_ctx(), cache, variables, output);
         match anchor {
-            Some(key) => reader.read_fragment(&self.fragment_by_name(op_name)?, key),
-            None => reader.read_operation(&self.operation_by_name(op_name)?),
+            Some(key) => {
+                reader.read_fragment_with_plans(&self.fragment_by_name(op_name)?, key, plans)
+            }
+            None => reader.read_operation_with_plans(&self.operation_by_name(op_name)?, plans),
         }
     }
 
@@ -1242,7 +1246,7 @@ impl ShalomRuntime {
         anchor: Option<&str>,
         variables: Option<&Map<String, Value>>,
         input: I,
-        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+        plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
         let ctx = self.engine.global_ctx();
         let (root, selections) = if let Some(key) = anchor {
@@ -1268,7 +1272,7 @@ impl ShalomRuntime {
         variables: Option<&Map<String, Value>>,
         input: I,
         range: std::ops::Range<usize>,
-        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+        plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
         crate::normalization::Normalizer::write_window(
             self.engine.global_ctx(),
@@ -1755,24 +1759,6 @@ fn observed_ref_from_json_object(map: &Map<String, Value>) -> Option<(String, St
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// Returns true if `document` contains any fragment whose name is already
-/// registered in `ctx`.  Used to decide whether to invalidate the cache on
-/// hot-reload re-registration.
-fn is_fragment_overwrite(
-    ctx: &shalom_core::context::SharedShalomGlobalContext,
-    document: &str,
-) -> bool {
-    // Quick text scan: fragment definitions start with `fragment <Name>`.
-    // We don't need full parsing here — a false positive (rare) just causes an
-    // extra (harmless) cache clear; a false negative would leave stale data.
-    for token in document.split_whitespace() {
-        if ctx.fragment_exists(token) {
-            return true;
-        }
-    }
-    false
-}
 
 fn subscription_refs_for_result(result: &crate::read::ReadResult) -> HashSet<String> {
     if result.missing_refs.is_empty() {

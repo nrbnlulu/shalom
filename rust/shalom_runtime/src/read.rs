@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -30,7 +29,6 @@ pub struct CacheReader<'a, S: CacheScalar = Value, O: JsonOutput<S> = SerdeOutpu
     cache: &'a NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
     output: O,
-    plans: Rc<SelectionPlans>,
 }
 
 impl<'a> CacheReader<'a> {
@@ -55,19 +53,20 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
             cache,
             variables,
             output,
-            plans: Rc::default(),
         }
     }
 
-    pub fn with_plans(mut self, plans: Rc<SelectionPlans>) -> Self {
-        self.plans = plans;
-        self
-    }
-
     pub fn read_operation(&self, op_ctx: &SharedOpCtx) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_operation_with_plans(op_ctx, &SelectionPlans::default())
+    }
+    pub(crate) fn read_operation_with_plans(
+        &self,
+        op_ctx: &SharedOpCtx,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data = self.read_operation_value(op_ctx, &mut refs, &mut missing_refs)?;
+        let data = self.read_operation_value(plans, op_ctx, &mut refs, &mut missing_refs)?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -77,6 +76,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
 
     fn read_operation_value(
         &self,
+        plans: &SelectionPlans,
         op_ctx: &SharedOpCtx,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
@@ -105,6 +105,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
             }
 
             let value = self.read_field(
+                plans,
                 &selection,
                 cached_value,
                 &root_key,
@@ -124,9 +125,18 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
         fragment: &SharedFragmentContext,
         root_ref: &str,
     ) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_fragment_with_plans(fragment, root_ref, &SelectionPlans::default())
+    }
+    pub(crate) fn read_fragment_with_plans(
+        &self,
+        fragment: &SharedFragmentContext,
+        root_ref: &str,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data = self.read_fragment_value(fragment, root_ref, &mut refs, &mut missing_refs)?;
+        let data =
+            self.read_fragment_value(plans, fragment, root_ref, &mut refs, &mut missing_refs)?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -136,6 +146,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
 
     fn read_fragment_value(
         &self,
+        plans: &SelectionPlans,
         fragment: &SharedFragmentContext,
         root_ref: &str,
         refs: &mut RefTracker,
@@ -158,6 +169,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
             };
 
         self.read_root_object(
+            plans,
             fragment,
             cached_value.as_ref(),
             root_ref,
@@ -169,6 +181,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
     #[allow(clippy::too_many_arguments)]
     fn read_field(
         &self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
         cached_value: Option<&CacheValue<S>>,
         parent_ref_key: &str,
@@ -204,6 +217,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 CacheValue::List(items) => {
                     let list_ref_key = format!("{}.{}", parent_ref_key, field_segment);
                     self.read_list(
+                        plans,
                         list_sel,
                         items,
                         parent_ref_key,
@@ -221,6 +235,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
             SelectionKind::Object(_) | SelectionKind::Union(_) | SelectionKind::Interface(_) => {
                 match cached_value {
                     CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
+                        plans,
                         selection,
                         cached_value,
                         parent_ref_key,
@@ -240,6 +255,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
     #[allow(clippy::too_many_arguments)]
     fn read_object(
         &self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
         cached_value: &CacheValue<S>,
         parent_ref_key: &str,
@@ -280,7 +296,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
         } else {
             entity_key.unwrap_or(&path_key).to_string()
         };
-        let plan = self.plans.object(selection, &typename, &self.global_ctx);
+        let plan = plans.object(selection, &typename, &self.global_ctx);
         let observed_frags = &plan.observed;
         let scope_start = (!observed_frags.is_empty()).then(|| refs.begin_scope());
         refs.insert(object_ref_key.clone());
@@ -299,6 +315,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 refs.insert(field_ref_key);
             }
             let value = self.read_field(
+                plans,
                 selection,
                 cached_value,
                 &object_ref_key,
@@ -331,6 +348,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
     #[allow(clippy::too_many_arguments)]
     fn read_list(
         &self,
+        plans: &SelectionPlans,
         list_sel: &shalom_core::operation::types::ListSelection,
         cached_items: &[CacheValue<S>],
         parent_ref_key: &str,
@@ -363,6 +381,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 | SelectionKind::Union(_)
                 | SelectionKind::Interface(_) => match cached_item {
                     CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
+                        plans,
                         &FieldSelection::new(
                             selection_common_for_list_item(),
                             list_sel.of_kind.clone(),
@@ -380,6 +399,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
                     CacheValue::List(inner_items) => {
                         refs.insert(item_ref_key.clone());
                         self.read_list(
+                            plans,
                             inner_list,
                             inner_items,
                             parent_ref_key,
@@ -399,6 +419,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
 
     fn read_root_object(
         &self,
+        plans: &SelectionPlans,
         fragment: &SharedFragmentContext,
         cached_value: &CacheValue<S>,
         object_ref_key: &str,
@@ -465,6 +486,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 refs.insert(field_ref_key);
             }
             let value = self.read_field(
+                plans,
                 &selection,
                 cached_value,
                 object_ref_key,

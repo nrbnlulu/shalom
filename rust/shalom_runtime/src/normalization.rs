@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -41,7 +40,6 @@ pub struct Normalizer<'a, S: CacheScalar = Value> {
     pending_refs: Vec<(CacheKey, CacheLocator)>,
     output_scalar: Option<fn(&S) -> Value>,
     root_window: Option<std::ops::Range<usize>>,
-    plans: Rc<SelectionPlans>,
 }
 
 impl<'a> Normalizer<'a, Value> {
@@ -87,7 +85,6 @@ impl<'a, S: CacheScalar> Normalizer<'a, S> {
             pending_refs: Vec::new(),
             output_scalar,
             root_window: None,
-            plans: Rc::default(),
         }
     }
 
@@ -101,11 +98,10 @@ impl<'a, S: CacheScalar> Normalizer<'a, S> {
         root: &str,
         selections: Vec<FieldSelection>,
         input: I,
-        plans: Rc<SelectionPlans>,
+        plans: &SelectionPlans,
     ) -> anyhow::Result<HashSet<CacheKey>> {
         let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, true, None);
-        normalizer.plans = plans;
-        match normalizer.normalize_root(root, selections, input) {
+        match normalizer.normalize_root(plans, root, selections, input) {
             Ok(_) => {
                 normalizer.commit_refs();
                 Ok(normalizer.changed)
@@ -132,7 +128,7 @@ impl<'a, S: CacheScalar> Normalizer<'a, S> {
         op: &SharedOpCtx,
         input: I,
         range: std::ops::Range<usize>,
-        plans: Rc<SelectionPlans>,
+        plans: &SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
         let selections = resolve_object_selections(op.get_root(), &global_ctx);
         anyhow::ensure!(
@@ -141,10 +137,31 @@ impl<'a, S: CacheScalar> Normalizer<'a, S> {
             if matches!(list.of_kind, SelectionKind::Object(_) | SelectionKind::Interface(_) | SelectionKind::Union(_))),
             "Operation is not eligible for sliced normalization"
         );
+        let selection = &selections[0];
+        let field = selection.self_selection_name();
+        let length = match input.field(field)? {
+            Some(list) if !list.is_null() => list
+                .list_len()?
+                .ok_or_else(|| anyhow::anyhow!("expected list for field {field}"))?,
+            _ => 0,
+        };
+        anyhow::ensure!(
+            range.start <= range.end && range.end <= length,
+            "Invalid list window"
+        );
+        if range.start != 0 {
+            let key = field_cache_key(field, &selection.arguments, variables);
+            let existing = cache
+                .get(operation_root(op))
+                .and_then(|record| record.get(&key));
+            anyhow::ensure!(
+                matches!(existing, Some(CacheValue::List(items)) if range.start <= items.len()),
+                "List windows must be contiguous"
+            );
+        }
         let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, false, None);
-        normalizer.plans = plans;
         normalizer.root_window = Some(range);
-        normalizer.normalize_root(operation_root(op), selections, input)?;
+        normalizer.normalize_root(plans, operation_root(op), selections, input)?;
         normalizer.commit_refs();
         Ok(normalizer.changed)
     }
@@ -297,7 +314,12 @@ impl Normalizer<'_, Value> {
         let selections = resolve_object_selections(op_ctx.get_root(), &self.global_ctx);
         self.validate_selections(&selections, raw_obj)?;
 
-        let output = self.normalize_root(operation_root(op_ctx), selections, &data)?;
+        let output = self.normalize_root(
+            &SelectionPlans::default(),
+            operation_root(op_ctx),
+            selections,
+            &data,
+        )?;
         Ok(self.finish(output))
     }
 
@@ -317,7 +339,8 @@ impl Normalizer<'_, Value> {
         let selections = resolve_object_selections(fragment.get_root(), &self.global_ctx);
         self.validate_selections(&selections, raw_obj)?;
 
-        let output = self.normalize_root(entity_key, selections, &data)?;
+        let output =
+            self.normalize_root(&SelectionPlans::default(), entity_key, selections, &data)?;
         Ok(self.finish(output))
     }
 
@@ -335,6 +358,7 @@ impl Normalizer<'_, Value> {
 impl<S: CacheScalar> Normalizer<'_, S> {
     fn normalize_root<I: JsonInput<Scalar = S>>(
         &mut self,
+        plans: &SelectionPlans,
         entity_key: &str,
         selections: Vec<FieldSelection>,
         data: I,
@@ -360,6 +384,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
             }
 
             let normalized = self.normalize_field(
+                plans,
                 &selection,
                 raw_value,
                 cached_value,
@@ -384,6 +409,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
     #[allow(clippy::too_many_arguments)]
     fn normalize_field<I: JsonInput<Scalar = S>>(
         &mut self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
         raw_value: Option<I>,
         cached_value: Option<CacheValue<S>>,
@@ -441,6 +467,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
                         _ => None,
                     };
                     let normalized = self.normalize_list(
+                        plans,
                         list_sel,
                         raw_value,
                         length,
@@ -494,6 +521,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
                     entity_key,
                     is_union_interface,
                 } = self.normalize_object_field(
+                    plans,
                     selection,
                     raw_obj,
                     cached_value,
@@ -534,6 +562,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
     #[allow(clippy::too_many_arguments)]
     fn normalize_list<I: JsonInput<Scalar = S>>(
         &mut self,
+        plans: &SelectionPlans,
         list_sel: &shalom_core::operation::types::ListSelection,
         raw_list: I,
         length: usize,
@@ -547,10 +576,6 @@ impl<S: CacheScalar> Normalizer<'_, S> {
         let window = self.root_window.take();
         let sliced = window.is_some();
         let range = window.unwrap_or(0..length);
-        anyhow::ensure!(
-            range.start <= range.end && range.end <= length,
-            "Invalid list window"
-        );
         let mut new_cache_list = Vec::with_capacity(if sliced { range.len() } else { length });
         let mut structural_changed = cached_list.as_ref().map(Vec::len) != Some(length);
         let mut existing = cached_list.unwrap_or_default();
@@ -597,6 +622,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
                             cache_value,
                             ..
                         } = self.normalize_object_field(
+                            plans,
                             &FieldSelection::new(
                                 selection_common_for_list_item(),
                                 list_sel.of_kind.clone(),
@@ -629,6 +655,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
                             self.used_refs.insert(item_ref_key.clone());
                         }
                         let normalized = self.normalize_list(
+                            plans,
                             inner_list,
                             raw_item,
                             inner_length,
@@ -655,10 +682,6 @@ impl<S: CacheScalar> Normalizer<'_, S> {
         }
 
         if sliced {
-            anyhow::ensure!(
-                range.start <= existing.len(),
-                "List windows must be contiguous"
-            );
             let end = range.end.min(existing.len());
             existing.splice(range.start..end, new_cache_list);
             existing.truncate(length);
@@ -674,8 +697,10 @@ impl<S: CacheScalar> Normalizer<'_, S> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn normalize_object_field<I: JsonInput<Scalar = S>>(
         &mut self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
         raw_obj: I,
         cached_value: Option<CacheValue<S>>,
@@ -692,7 +717,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
             ),
             _ => unreachable!("normalize_object_field requires an object-like selection"),
         };
-        let plan = self.plans.object(selection, &typename, &self.global_ctx);
+        let plan = plans.object(selection, &typename, &self.global_ctx);
 
         let id_value = raw_obj.field("id")?.map(I::id).transpose()?.flatten();
         let entity_key = id_value.map(|id| format!("{typename}:{id}"));
@@ -758,6 +783,7 @@ impl<S: CacheScalar> Normalizer<'_, S> {
             }
 
             let normalized = self.normalize_field(
+                plans,
                 selection,
                 raw_value,
                 cached_value,

@@ -244,7 +244,7 @@ struct Stage {
 struct Owner {
     runtime: ShalomRuntime,
     cache: Cache,
-    plans: Rc<SelectionPlans>,
+    plans: SelectionPlans,
     deps: HashMap<i64, HashSet<String>>,
     // Embedded fragment watches also pin their backing record/root field for GC.
     backing_keys: HashMap<i64, String>,
@@ -318,7 +318,7 @@ impl Owner {
                         input: &input,
                         node: &input.tree,
                     },
-                    self.plans.clone(),
+                    &self.plans,
                 )?;
                 self.affected(&changed)
             } else {
@@ -342,7 +342,7 @@ impl Owner {
                         node: &stage.input.tree,
                     },
                     c.start as usize..c.end,
-                    self.plans.clone(),
+                    &self.plans,
                 )?);
                 if c.last {
                     let stage = self.stage.take().expect("stage checked above");
@@ -363,7 +363,7 @@ impl Owner {
                 c.anchor.as_deref(),
                 vars,
                 Output,
-                self.plans.clone(),
+                &self.plans,
             )?;
             let complete = result.missing_refs.is_empty();
             if c.watch != 0 {
@@ -392,7 +392,11 @@ impl Owner {
                 self.tracker.unsubscribe(old.difference(&deps).cloned());
                 *old = deps;
             }
-            if complete { result.data } else { Value::Null }
+            if complete || c.op == "partial" {
+                result.data
+            } else {
+                Value::Null
+            }
         })
     }
     fn run(&mut self, c: Command, handles: Vec<DartOpaque>) -> Result<Value> {
@@ -403,7 +407,7 @@ impl Owner {
                 self.stage = None;
                 Value::Null
             }
-            "read" => return self.read(c),
+            "read" | "partial" => return self.read(c),
             "unwatch" => {
                 self.tracker.unsubscribe(self.backing_keys.remove(&c.watch));
                 if let Some(d) = self.deps.remove(&c.watch) {
@@ -481,7 +485,7 @@ extern "C" fn shalom_opaque_open(runtime: usize, grace: u64, equal: Equal) -> *m
         cache: Default::default(),
         deps: Default::default(),
         backing_keys: Default::default(),
-        plans: Rc::default(),
+        plans: Default::default(),
         tracker: SubscriptionTracker::new(Duration::from_millis(grace)),
         counts: Rc::default(),
         equal,

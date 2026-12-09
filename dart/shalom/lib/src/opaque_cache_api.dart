@@ -6,6 +6,14 @@ abstract interface class OptimisticLeaseOwner {
   void releaseOptimisticLease(BigInt writeId);
 }
 
+/// Only the observer which initiated a network write receives its response
+/// metadata or a forced first/recovery delivery when no dependency changed.
+typedef NetworkDelivery = ({
+  int observer,
+  List<JsonObject>? errors,
+  JsonObject? extensions,
+});
+
 /// Operations performed on the isolate that owns the retained values.
 abstract interface class OpaqueCacheApi {
   JsonObject? read(
@@ -13,14 +21,16 @@ abstract interface class OpaqueCacheApi {
     JsonObject? variables,
     String? fragmentAnchor,
   });
-  Stream<JsonObject> watch(
+  Stream<GraphQLData<JsonObject>> watch(
     String name, {
+    required int observer,
     JsonObject? variables,
     String? fragmentAnchor,
   });
   void write(
     String name,
     JsonObject data, {
+    NetworkDelivery? delivery,
     JsonObject? variables,
     String? fragmentAnchor,
   });
@@ -28,6 +38,7 @@ abstract interface class OpaqueCacheApi {
   Future<void> writeAsync(
     String name,
     JsonObject data, {
+    NetworkDelivery? delivery,
     JsonObject? variables,
     bool Function()? current,
   });

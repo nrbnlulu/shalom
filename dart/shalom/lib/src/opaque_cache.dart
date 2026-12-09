@@ -32,23 +32,26 @@ class _Projection {
   final String name;
   final JsonObject? variables;
   final String? anchor;
-  final listeners = <StreamController<JsonObject>>{};
+  final listeners = <int, StreamController<GraphQLData<JsonObject>>>{};
+  bool hasEmitted = false;
   JsonObject? current;
 }
 
 class _PendingWrite {
-  _PendingWrite(
-    this.name,
-    this.data,
+  _PendingWrite({
+    required this.name,
+    required this.data,
     this.variables,
-    this.length,
+    required this.length,
     this.current,
-  );
+    this.delivery,
+  });
   final String name;
   final JsonObject data;
   final JsonObject? variables;
   final int length;
   final bool Function()? current;
+  final NetworkDelivery? delivery;
   int next = 0;
   int chunk = 32;
   final done = Completer<void>();
@@ -314,16 +317,17 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   /// Replay a complete cached value and publish immutable snapshots only
   /// after committed writes affecting this operation's dependencies.
   @override
-  Stream<JsonObject> watch(
+  Stream<GraphQLData<JsonObject>> watch(
     String name, {
+    required int observer,
     JsonObject? variables,
     String? fragmentAnchor,
   }) {
     final vars = snapshotJson(variables) as JsonObject?;
     final key = (name, _variablesKey(vars), fragmentAnchor);
-    late final StreamController<JsonObject> controller;
+    late final StreamController<GraphQLData<JsonObject>> controller;
     _Projection? projection;
-    controller = StreamController<JsonObject>(
+    controller = StreamController<GraphQLData<JsonObject>>(
       onListen: () {
         try {
           _enter();
@@ -335,12 +339,12 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
               fragmentAnchor,
             );
             projection = group;
-            group.listeners.add(controller);
+            group.listeners[observer] = controller;
             if (_byId[group.id] == null) {
               _byId[group.id] = group;
               _refresh(group);
             } else if (group.current case final current?) {
-              controller.add(current);
+              controller.add(GraphQLData(data: current));
             }
           } finally {
             _busy = false;
@@ -353,7 +357,9 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
       onCancel: () {
         final group = projection;
         if (group == null || _closed) return;
-        group.listeners.remove(controller);
+        if (identical(group.listeners[observer], controller)) {
+          group.listeners.remove(observer);
+        }
         if (group.listeners.isEmpty && identical(_byId[group.id], group)) {
           _byId.remove(group.id);
           _byKey.remove(key);
@@ -364,7 +370,12 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     return controller.stream;
   }
 
-  void _refresh(_Projection group, {bool compare = false}) {
+  void _refresh(
+    _Projection group, {
+    bool compare = false,
+    NetworkDelivery? delivery,
+    bool onlyOrigin = false,
+  }) {
     final result = _project(
       _command(
         'read',
@@ -376,18 +387,18 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
       freeze: true,
     );
     final snapshot = result as JsonObject?;
-    if (compare && _equalValues(snapshot, group.current)) return;
     final deleted =
         snapshot == null &&
-        group.current != null &&
+        group.hasEmitted &&
         group.anchor != null &&
         _command('hasAnchor', name: group.anchor) == false;
+    if (!deleted && compare && _equalValues(snapshot, group.current)) return;
     group.current = snapshot;
     if (deleted) {
       _byId.remove(group.id);
       _byKey.remove((group.name, _variablesKey(group.variables), group.anchor));
       _command('unwatch', watch: group.id);
-      for (final listener in group.listeners) {
+      for (final listener in group.listeners.values) {
         listener.addError(
           ShalomTransportException(
             message: 'Entity deleted: ${group.anchor}',
@@ -397,9 +408,32 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
         unawaited(listener.close());
       }
     }
-    if (snapshot != null) {
-      for (final listener in group.listeners) {
-        listener.add(snapshot);
+    if (snapshot != null) group.hasEmitted = true;
+    for (final entry in group.listeners.entries) {
+      if (delivery != null && entry.key == delivery.observer) {
+        final data =
+            snapshot ??
+            (delivery.errors == null
+                ? null
+                : _project(
+                    _command(
+                      'partial',
+                      name: group.name,
+                      vars: group.variables,
+                    ),
+                    freeze: true,
+                  ) as JsonObject?);
+        if (data != null) {
+          entry.value.add(
+            GraphQLData(
+              data: data,
+              errors: delivery.errors,
+              extensions: delivery.extensions,
+            ),
+          );
+        }
+      } else if (!onlyOrigin && snapshot != null) {
+        entry.value.add(GraphQLData(data: snapshot));
       }
     }
   }
@@ -408,13 +442,14 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   void write(
     String name,
     JsonObject data, {
+    NetworkDelivery? delivery,
     JsonObject? variables,
     String? fragmentAnchor,
   }) {
     _finishPending();
     _enter();
     try {
-      _commit(name, data, variables, fragmentAnchor, -1, 0, true);
+      _commit(name, data, variables, fragmentAnchor, -1, 0, true, delivery);
     } finally {
       _busy = false;
     }
@@ -427,8 +462,9 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     String? anchor,
     int start,
     int end,
-    bool last,
-  ) {
+    bool last, [
+    NetworkDelivery? delivery,
+  ]) {
     _publish(
       start == -2
           ? _command('cancel')
@@ -442,6 +478,10 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
               end: end,
               last: last,
             ),
+      source: last && delivery != null
+          ? _byKey[(name, _variablesKey(vars), anchor)]
+          : null,
+      delivery: delivery,
     );
   }
 
@@ -449,12 +489,13 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   Future<void> writeAsync(
     String name,
     JsonObject data, {
+    NetworkDelivery? delivery,
     JsonObject? variables,
     bool Function()? current,
   }) async {
     final root = data.length == 1 ? data.values.first : null;
     if (root is! List || root.length < 512 || root.first is! Map) {
-      write(name, data, variables: variables);
+      write(name, data, variables: variables, delivery: delivery);
       return;
     }
     _finishPending();
@@ -464,11 +505,12 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
       // Take ownership before the first yield: callers may mutate the original.
       final stable = immutableCacheData(data);
       pending = _PendingWrite(
-        name,
-        stable,
-        snapshotJson(variables) as JsonObject?,
-        (stable.values.single as List).length,
-        current,
+        name: name,
+        data: stable,
+        variables: snapshotJson(variables) as JsonObject?,
+        length: (stable.values.single as List).length,
+        current: current,
+        delivery: delivery,
       );
       _pending = pending;
     } finally {
@@ -500,6 +542,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
         pending.next,
         end,
         end == pending.length,
+        pending.delivery,
       );
       pending.next = end;
       if (end == pending.length) {
@@ -528,6 +571,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
             -1,
             0,
             true,
+            pending.delivery,
           );
           pending.done.complete();
         } catch (e, st) {
@@ -603,21 +647,31 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     }
   }
 
-  void _publish(Object? result) {
+  void _publish(
+    Object? result, {
+    _Projection? source,
+    NetworkDelivery? delivery,
+  }) {
     if (_batch) return;
     if (result is List) {
       for (final id in result) {
         final group = _byId[id];
         if (group == null) continue;
         try {
-          _refresh(group);
+          _refresh(group, delivery: identical(group, source) ? delivery : null);
         } catch (error, stack) {
           group.current = null;
-          for (final listener in group.listeners) {
+          for (final listener in group.listeners.values) {
             listener.addError(error, stack);
           }
         }
       }
+    }
+    if (source != null &&
+        delivery != null &&
+        source.listeners.containsKey(delivery.observer) &&
+        !(result is List && result.contains(source.id))) {
+      _refresh(source, delivery: delivery, onlyOrigin: true);
     }
   }
 
@@ -719,7 +773,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     _pending?.done.completeError(StateError('Cache closed during write'));
     _pending = null;
     for (final group in _byId.values) {
-      for (final listener in group.listeners) {
+      for (final listener in group.listeners.values) {
         unawaited(listener.close());
       }
     }

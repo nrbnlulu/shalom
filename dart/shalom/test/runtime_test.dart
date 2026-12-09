@@ -8,6 +8,8 @@ import 'package:shalom/src/rust/api/ws.dart' as rs_ws;
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
+part 'opaque_observer_cases.dart';
+
 JsonObject _json(ShalomJsonValue value) => value.toJsonValue() as JsonObject;
 
 /// [request]/[subscribeToFragment] require a [StreamCompat] type argument;
@@ -233,6 +235,7 @@ ShalomRuntimeClient _makeClient(List<GraphQLResponse<JsonObject>> responses) {
 // ---------------------------------------------------------------------------
 
 void main() {
+  if (const bool.fromEnvironment('dart.library.ffi')) opaqueObserverCases();
   tearDownAll(RustLib.dispose);
   setUpAll(() async {
     await ShalomRuntimeClient.initFlutterRustBridge(
