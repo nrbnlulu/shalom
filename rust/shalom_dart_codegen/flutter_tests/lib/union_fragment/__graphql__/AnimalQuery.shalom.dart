@@ -80,6 +80,7 @@ class AnimalQueryData
     return await cache.readOperation<AnimalQueryData>(
       name: 'AnimalQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -303,9 +304,11 @@ final class AnimalQueryObservable {
     return client.request<AnimalQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
 
       decoder: AnimalQueryData.fromShalomValue,
+      jsonDecoder: AnimalQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

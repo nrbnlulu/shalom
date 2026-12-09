@@ -113,3 +113,145 @@ watcher scenarios. Ferry's memory use grows quickly with watchers, so keep
 
 Shalom's own regression benchmarks run in CI with CodSpeed
 (`rust/shalom_runtime/benches`).
+
+## Experimental: direct Dart JSON handles
+
+The [large-response harness](../dart/shalom/benchmark/large_response.dart)
+compares the current FRB cache bridge with `--direct`, which uses the
+[patched Dart SDK](https://github.com/nrbnlulu/sdk/tree/ffi-json-handles).
+Both paths start from a Dart map, write the same data into the normalized
+cache, and read it back as a Dart map. One subscriber keeps the cache alive.
+The WebSocket handoff is a separate measurement and uses the existing
+buffered-response path in both modes.
+
+Headless rlutter on Linux x86-64, Intel Core Ultra 7 255HX, Flutter debug
+(Dart JIT) and release Shalom Rust library. Times are milliseconds, medians
+across three process runs per mode, each with three warm-ups and five timed
+samples.
+
+| Items | FRB write | Direct write | FRB read | Direct read |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 29.18 | 34.07 | 21.25 | 15.08 |
+| 4,000 | 193.49 | 182.48 | 100.94 | 92.25 |
+| 10,000 | 526.21 | 562.70 | 412.45 | 319.70 |
+
+The direct path avoids encoding and decoding the payload through FRB. It
+still constructs the destination value tree, copies strings, and uses a Dart
+map factory to construct output maps. The direct calls are synchronous on
+the calling isolate. At 10,000 items the direct write occupied it for about
+563 ms, compared with about 145 ms to wrap and encode the FRB input before
+the asynchronous part of that write.
+
+Standalone Dart AOT on the same machine, using the same snapshot and
+patched runtime for both modes:
+
+| Items | FRB write | Direct write | FRB read | Direct read |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 27.86 | 33.61 | 18.24 | 14.52 |
+| 4,000 | 180.80 | 176.80 | 109.18 | 77.20 |
+| 10,000 | 516.76 | 553.39 | 373.60 | 272.04 |
+
+The experimental path is exposed by `ShalomRuntimeClient.readJsonOperation`
+and `writeJsonOperation` when initialized with an explicit native library
+path and a VM exporting the new accessors. Those methods fall back to FRB
+on stock Dart and web. The typed and subscription APIs use their existing
+bridge.
+
+To reproduce with a standalone patched Dart VM, build `shalom_ffi` in
+release mode, compile `benchmark/large_response.dart` to an AOT snapshot from
+`dart/shalom` with a `gen_snapshot` matching the patched runtime's build
+mode, and run the same snapshot with the same patched
+`dartaotruntime` and `libshalom_ffi.so` twice: once with the absolute library
+path, and once with the path followed by `--direct`.
+
+### Retained Dart strings (first prototype)
+
+The retained-cache experiment uses the same normalizer and cache reader
+with a Dart-backed `JsonInput`, `CacheScalar`, and `JsonOutput`. Rust
+looks up selected fields on the original Dart inputs, retains strings with
+persistent handles, and builds the output in Dart. The output maps and
+lists are new; their retained string values are the original Dart objects.
+Rust still creates normalized records and reference keys. Booleans and
+numbers are stored by value, and mutable JSON-valued custom scalars are
+snapshotted.
+
+The retained cache has its own records and is disposed on the owning
+isolate. It does not participate in the runtime's background eviction or
+FRB subscription delivery. For the comparison below all three paths ran
+without subscribers, with the same payload and release Rust library. Each
+number is a median across three runs of five measured samples after three
+warm-ups. Times are milliseconds, shown as **read / write**.
+
+| Runtime | Items | FRB | Direct, materializing | Retained strings |
+| --- | ---: | ---: | ---: | ---: |
+| rlutter debug/JIT | 1,000 | 20.14 / 32.15 | 14.72 / 33.46 | 11.07 / 18.16 |
+| rlutter debug/JIT | 4,000 | 97.79 / 186.95 | 82.63 / 171.48 | 56.27 / 91.86 |
+| rlutter debug/JIT | 10,000 | 395.27 / 508.47 | 321.52 / 525.24 | 212.30 / 310.48 |
+| Standalone Dart AOT | 1,000 | 18.40 / 27.19 | 14.23 / 33.32 | 10.86 / 17.66 |
+| Standalone Dart AOT | 4,000 | 97.45 / 161.13 | 75.09 / 165.56 | 55.02 / 86.58 |
+| Standalone Dart AOT | 10,000 | 364.91 / 499.63 | 245.20 / 513.85 | 204.53 / 290.92 |
+
+The full retained write blocks the isolate: at 10,000 items on rlutter it
+occupied the isolate for 310 ms, versus 139 ms for the Dart-side portion
+of the FRB write. These results do not measure memory usage or the cost of
+delivering subscriber updates.
+
+Build the experiment from the workspace with
+`cargo build --release -p shalom_ffi --features retained-dart-json`. Run
+the large-response benchmark on the patched VM with `--isolated`,
+`--isolated --direct`, and `--retained` for the three paths. Use
+`--verify-retained` to check string identity, container isolation,
+variables, and rollback on invalid input.
+
+### Isolate-owned cache with live subscriptions
+
+The opt-in client uses one retained cache for Dart transport responses,
+generated operation and fragment reads/writes, optimistic changes, GC and
+observers. The Rust runtime still supplies its operation registry. Equivalent
+watchers share an immutable projection. Cold reads and changes that invalidate
+a projection still require constructing containers. Manual JSON reads return
+independently mutable containers. For a stable input prepared ahead of time,
+`immutableCacheData` snapshots mutable containers once and reuses previously
+prepared subtrees.
+
+The following is a **Linux rlutter profile** run (Dart AOT, release Rust,
+Intel Core Ultra 7 255HX, CPUs 0–7, headless NVIDIA RTX 5060 Laptop GPU).
+Each update supplies the whole nested payload, changes the title of one entity,
+and waits for all ten listeners to receive the new value. The read immediately
+after delivery wraps the result as a Dart model; it does not recursively
+construct a generated application model. Times below are medians across
+three fresh process runs per backend, each with three warm-ups and 20
+measured updates. Backend order alternates.
+
+| Items | FRB: last watcher (ms) | Retained: last watcher (ms) | FRB: warm read (ms) | Retained: warm read (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 34.54 | 3.42 | 2.14 | 0.001 |
+| 1,000 | 169.97 | 17.37 | 12.11 | 0.007 |
+| 4,000 | 897.40 | 84.98 | 63.46 | 0.015 |
+| 10,000 | 3,030.54 | 290.16 | 277.13 | 0.017 |
+
+At 10,000 items, p95 delivery fell from **3,134 ms to 315 ms**. Process RSS
+growth was **258 MiB vs 88 MiB**. There were 50,200 live persistent handles,
+50,201 at peak. These are not zero-allocation writes: entity IDs and type
+names still require native key material. Retained scalar values and scalar
+lists do not require re-encoding the response as a Rust JSON tree.
+
+**Responsiveness gate: not met.** At 10,000 items, the median across runs of
+the p95 longest timer gap during a write was **144 ms retained vs 126 ms
+FRB**, above the proposed 8 ms bound. Sliced writes yield between batches
+for eligible root entity lists, but the defensive input snapshot, staging
+cache clone, final projection, and delivery still contain synchronous work.
+Normalizing a different root shape or interleaving another mutation can also
+require synchronous work. The headless shell supplied frame callbacks but
+no raster `FrameTiming` reports in this run; callback spacing is not
+display-presentation latency. FRB remains the default.
+
+To try it in the patched workspace, build with
+`cargo build --release --locked -j 2 -p shalom_ffi --features retained-dart-json`,
+then pass `useRetainedCache: true` to `ShalomRuntimeClient.create`.
+For native asset hook builds set `hooks.user_defines.shalom.retained_dart_json:
+true` in the application's pubspec. `--dart-define=SHALOM_RETAINED_CACHE=true`
+sets the client default. `client.usesRetainedCache` reports the backend
+actually selected. Stock Dart and web fall back at initialization.
+The [benchmark driver and metric definitions](../benchmarks/rlutter_cache/README.md)
+include both standalone and Flutter profile workflows.

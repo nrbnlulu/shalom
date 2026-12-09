@@ -91,6 +91,7 @@ class ZooAnimalsContractQueryData
     return await cache.readOperation<ZooAnimalsContractQueryData>(
       name: 'ZooAnimalsContractQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
     );
   }
 
@@ -352,6 +353,7 @@ final class ZooAnimalsContractQueryObservable {
       name: operation$Name(),
 
       decoder: ZooAnimalsContractQueryData.fromShalomValue,
+      jsonDecoder: ZooAnimalsContractQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

@@ -79,6 +79,7 @@ class PetQueryData
     return await cache.readOperation<PetQueryData>(
       name: 'PetQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -186,9 +187,11 @@ final class PetQueryObservable {
     return client.request<PetQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
 
       decoder: PetQueryData.fromShalomValue,
+      jsonDecoder: PetQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

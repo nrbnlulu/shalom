@@ -51,6 +51,7 @@ extension type ZooAnimalsWidgetRef.fromInput(
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: ZooAnimalsWidgetData.fromShalomValue,
+      jsonDecoder: ZooAnimalsWidgetData.fromCache,
     );
   }
 
@@ -65,6 +66,7 @@ extension type ZooAnimalsWidgetRef.fromInput(
     return client.subscribeToFragment<ZooAnimalsWidgetData>(
       ref: _inner,
       decoder: ZooAnimalsWidgetData.fromShalomValue,
+      jsonDecoder: ZooAnimalsWidgetData.fromCache,
     );
   }
 }

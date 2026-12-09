@@ -7,6 +7,10 @@ edition = "2024"
 name = "shalom_ffi"
 crate-type = ["cdylib", "staticlib"]
 
+[features]
+# This experiment uses the workspace version of shalom_runtime.
+retained-dart-json = []
+
 [dependencies]
 flutter_rust_bridge = "=2.14.0-beta.2"
 shalom_runtime = "0.1.9"

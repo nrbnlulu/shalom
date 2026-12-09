@@ -69,6 +69,7 @@ class UserWidgetData
     return await cache.readOperation<UserWidgetData>(
       name: 'UserWidget',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -176,9 +177,11 @@ final class UserWidgetObservable {
     return client.request<UserWidgetData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
 
       decoder: UserWidgetData.fromShalomValue,
+      jsonDecoder: UserWidgetData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

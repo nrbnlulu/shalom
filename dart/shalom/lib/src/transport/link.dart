@@ -18,6 +18,25 @@ import '../shalom_core_base.dart'
 /// The representation of a GraphQL response emitted by a transport link.
 sealed class GraphQLLinkPayload {
   const GraphQLLinkPayload();
+
+  GraphQLResponse<JsonObject> toJsonResponse() => switch (this) {
+    RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
+      json,
+      (value) => value,
+    ),
+    ParsedGraphQLLinkPayload(:final response) => _decodeTypedResponse(
+      response,
+      (value) => value,
+    ),
+    DartGraphQLLinkPayload(:final data) => GraphQLData(data: data),
+  };
+}
+
+/// Already parsed Dart response data. The owner can normalize this graph
+/// directly, without encoding it as transport bytes or recursive FRB values.
+final class DartGraphQLLinkPayload extends GraphQLLinkPayload {
+  final JsonObject data;
+  const DartGraphQLLinkPayload({required this.data});
 }
 
 /// A raw GraphQL-over-HTTP response body.
@@ -74,6 +93,11 @@ class ShalomClient {
               switch (response) {
                 case GraphQLData(:final data):
                   controller.add(switch (data) {
+                    DartGraphQLLinkPayload(:final data) => GraphQLData(
+                      data: meta.parseFn(data),
+                      errors: response.errors,
+                      extensions: response.extensions,
+                    ),
                     RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
                       json,
                       meta.parseFn,
@@ -120,6 +144,11 @@ class ShalomClient {
       switch (res) {
         case GraphQLData(:final data):
           return switch (data) {
+            DartGraphQLLinkPayload(:final data) => GraphQLData(
+              data: meta.parseFn(data),
+              errors: res.errors,
+              extensions: res.extensions,
+            ),
             RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
               json,
               meta.parseFn,

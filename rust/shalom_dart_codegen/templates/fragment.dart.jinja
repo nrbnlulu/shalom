@@ -65,6 +65,7 @@ extension type {{ fragment_name }}Ref.fromInput(shalom_core.ObservedRefInput _in
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: {{ fragment_name }}Data.fromShalomValue,
+      jsonDecoder: {{ fragment_name }}Data.fromCache,
     );
   }
 
@@ -79,6 +80,7 @@ extension type {{ fragment_name }}Ref.fromInput(shalom_core.ObservedRefInput _in
     return client.subscribeToFragment<{{ fragment_name }}Data>(
       ref: _inner,
       decoder: {{ fragment_name }}Data.fromShalomValue,
+      jsonDecoder: {{ fragment_name }}Data.fromCache,
     );
   }
 }

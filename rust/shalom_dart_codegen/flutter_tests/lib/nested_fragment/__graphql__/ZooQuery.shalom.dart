@@ -79,6 +79,7 @@ class ZooQueryData
     return await cache.readOperation<ZooQueryData>(
       name: 'ZooQuery',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
 
       variables: variables?.toShalomValue(),
     );
@@ -209,9 +210,11 @@ final class ZooQueryObservable {
     return client.request<ZooQueryData>(
       name: operation$Name(),
 
-      variables: variables.toShalomValue(),
+      variables: client.usesRetainedCache ? null : variables.toShalomValue(),
+      jsonVariables: client.usesRetainedCache ? variables.toJson() : null,
 
       decoder: ZooQueryData.fromShalomValue,
+      jsonDecoder: ZooQueryData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

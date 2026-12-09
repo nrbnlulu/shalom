@@ -323,6 +323,7 @@ impl SubscriptionManager {
 #[derive(Clone)]
 pub struct ShalomRuntime {
     engine: ExecutionEngine,
+    cache_generation: Arc<AtomicU64>,
     subscriptions: Arc<Mutex<SubscriptionManager>>,
     subscription_tracker: Arc<Mutex<SubscriptionTracker>>,
     /// Variables remembered for each named operation (used to re-read on cache update).
@@ -413,6 +414,7 @@ impl ShalomRuntime {
         let engine = ExecutionEngine::new(global_ctx, cache);
         Self {
             engine,
+            cache_generation: Arc::default(),
             subscriptions: Arc::new(Mutex::new(SubscriptionManager::default())),
             subscription_tracker: Arc::new(Mutex::new(SubscriptionTracker::new(
                 config.retention_grace,
@@ -491,6 +493,7 @@ impl ShalomRuntime {
     /// unbounded channel. The Dart side's `onDone` fires, and generated widgets
     /// call `_subscribe()` again to restart with fresh data.
     pub fn invalidate_cache(&self) {
+        self.cache_generation.fetch_add(1, Ordering::Relaxed);
         self.cache().lock().clear();
         let removed: Vec<SubscriptionState> = {
             let mut manager = self.subscriptions.lock();
@@ -501,6 +504,10 @@ impl ShalomRuntime {
             state.cancel.notify_one();
         }
         drop(removed);
+    }
+
+    pub fn cache_generation(&self) -> u64 {
+        self.cache_generation.load(Ordering::Relaxed)
     }
 
     // -----------------------------------------------------------------------
@@ -1195,6 +1202,76 @@ impl ShalomRuntime {
         }
     }
 
+    /// Read a caller-owned cache using this runtime's registered operation.
+    /// The caller controls the lifetime and threading of its scalar storage.
+    pub fn read_operation_from_cache<S, O>(
+        &self,
+        cache: &NormalizedCache<S>,
+        op_name: &str,
+        anchor: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        output: O,
+        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+    ) -> anyhow::Result<crate::read::ReadResult<O::Value>>
+    where
+        S: crate::json_value::CacheScalar,
+        O: crate::json_value::JsonOutput<S>,
+    {
+        let reader = CacheReader::with_output(self.engine.global_ctx(), cache, variables, output)
+            .with_plans(plans);
+        match anchor {
+            Some(key) => reader.read_fragment(&self.fragment_by_name(op_name)?, key),
+            None => reader.read_operation(&self.operation_by_name(op_name)?),
+        }
+    }
+
+    /// Normalize into a caller-owned cache without building a response tree.
+    pub fn write_operation_to_cache<I: crate::json_value::JsonInput>(
+        &self,
+        cache: &mut NormalizedCache<I::Scalar>,
+        op_name: &str,
+        anchor: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        input: I,
+        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+    ) -> anyhow::Result<HashSet<String>> {
+        let ctx = self.engine.global_ctx();
+        let (root, selections) = if let Some(key) = anchor {
+            let fragment = self.fragment_by_name(op_name)?;
+            (key, resolve_object_selections(fragment.get_root(), &ctx))
+        } else {
+            let op = self.operation_by_name(op_name)?;
+            (
+                crate::normalization::operation_root(&op),
+                resolve_object_selections(op.get_root(), &ctx),
+            )
+        };
+        crate::normalization::Normalizer::write_input(
+            ctx, cache, variables, root, selections, input, plans,
+        )
+    }
+
+    /// Normalize one absolute list window into an unpublished staging cache.
+    pub fn write_operation_window<I: crate::json_value::JsonInput>(
+        &self,
+        cache: &mut NormalizedCache<I::Scalar>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+        input: I,
+        range: std::ops::Range<usize>,
+        plans: std::rc::Rc<crate::selection::SelectionPlans>,
+    ) -> anyhow::Result<HashSet<String>> {
+        crate::normalization::Normalizer::write_window(
+            self.engine.global_ctx(),
+            cache,
+            variables,
+            &self.operation_by_name(name)?,
+            input,
+            range,
+            plans,
+        )
+    }
+
     /// Normalize [data] into the cache for [op_name] and notify all affected
     /// subscribers.  Unlike `write_optimistic`, this write is permanent and
     /// cannot be rolled back.
@@ -1325,6 +1402,29 @@ impl ShalomRuntime {
         self.engine.global_ctx().get_operation(name).ok_or_else(|| {
             anyhow::anyhow!("operation '{name}' not registered — call registerOperation first")
         })
+    }
+
+    pub fn evict_from_cache<S: crate::json_value::CacheScalar>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+    ) -> anyhow::Result<HashSet<String>> {
+        let op = self.operation_by_name(name)?;
+        let root = crate::normalization::operation_root(&op);
+        let mut changed = HashSet::new();
+        if let Some(record) = cache.get_mut(root) {
+            for selection in resolve_object_selections(op.get_root(), &self.engine.global_ctx()) {
+                let name = selection.self_selection_name();
+                if name != "__typename" {
+                    let key = field_cache_key(name, &selection.arguments, variables);
+                    if record.remove(&key).is_some() {
+                        changed.insert(format!("{root}.{key}"));
+                    }
+                }
+            }
+        }
+        Ok(changed)
     }
 
     fn fragment_by_name(&self, name: &str) -> anyhow::Result<SharedFragmentContext> {
