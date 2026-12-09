@@ -8,7 +8,7 @@ import 'package:shalom/shalom.dart';
 import 'subscribers.dart' as fixture;
 
 class _Items implements OperationInterface, StreamCompat {
-  const _Items(this.data);
+  const _Items({required this.data});
   final JsonObject data;
   @override
   String operation$Name() => 'Items';
@@ -42,7 +42,7 @@ Future<void> main(List<String> args) async {
       'owner': {'id': 'owner-${i % 100}', 'name': 'owner ${i % 100}'},
     },
   );
-  final payload = _Items({'items': items});
+  final payload = _Items(data: {'items': items});
   await ShalomRuntimeClient.initFlutterRustBridge(nativeLibPath: args.first);
   final client = ShalomRuntimeClient.create(
     schemaSdl: fixture.schema,
@@ -63,7 +63,8 @@ Future<void> main(List<String> args) async {
               name: 'Items',
               executionPolicy: .cacheFirst,
               retryDelay: const RetryDelay.disabled(),
-              decoder: (value) => _Items(value.toJsonValue() as JsonObject),
+              decoder: (value) =>
+                  _Items(data: value.toJsonValue() as JsonObject),
             )
             .listen((event) {
               if (event is! GraphQLData<_Items>) {
