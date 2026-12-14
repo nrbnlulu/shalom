@@ -33,6 +33,8 @@ class _OpaqueClient extends ShalomRuntimeClient
   final _journal = <_OwnerWrite>[];
   int _next = 1;
   int _generation = 0;
+  final _readWork = Stopwatch();
+  Future<void>? _readBreak;
 
   _OpaqueClient(super.handle, super.link, this.native, this.config)
     : super._() {
@@ -168,7 +170,28 @@ class _OpaqueClient extends ShalomRuntimeClient
     required String name,
     JsonObject? variables,
   }) async {
-    return cache.read(name, variables: variables);
+    // Capture the point-in-time result before yielding. This keeps a later
+    // write from changing what an already issued read will return.
+    _readWork.start();
+    final JsonObject? snapshot;
+    try {
+      snapshot = cache.read(name, variables: variables);
+    } finally {
+      _readWork.stop();
+    }
+    // Awaiting an already-completed Future resumes in a microtask. Under a
+    // read/merge/write burst that can keep due input and timers waiting for
+    // the whole backlog. Charge actual projection time, not time spent idle.
+    if (_readWork.elapsedMicroseconds >= 4000) {
+      await (_readBreak ??= Future<void>.delayed(
+        const Duration(milliseconds: 1),
+        () {
+          _readWork.reset();
+          _readBreak = null;
+        },
+      ));
+    }
+    return snapshot;
   }
 
   @override
@@ -213,7 +236,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     ShalomJsonValue? variables,
   }) async {
     final vars = _vars(variables);
-    final data = cache.read(name, variables: vars);
+    final data = await readJsonOperation(name: name, variables: vars);
     if (data == null) return null;
     return jsonDecoder != null
         ? jsonDecoder(data)

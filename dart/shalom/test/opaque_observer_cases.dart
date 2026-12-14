@@ -39,6 +39,91 @@ void opaqueObserverCases() {
     return c;
   }
 
+  test('back-to-back one-shot reads leave event turns for input', () async {
+    final client = create(_NeverLink());
+    client.registerOperation(document: 'query Q { version }');
+    await client.writeJsonOperation(name: 'Q', data: {'version': 'v1'});
+    var serviced = false;
+    Timer.run(() => serviced = true);
+    var reads = 0;
+    do {
+      final result = await client.readOperation(name: 'Q', decoder: _tdJson);
+      expect(result!['version'], 'v1');
+      reads++;
+    } while (!serviced && reads < 10000);
+    expect(
+      serviced,
+      isTrue,
+      reason: 'A chain of completed read Futures must allow event-loop input',
+    );
+  });
+
+  test('a commit invalidates a one-shot projection even without a watch notification', () async {
+    final client = create(_NeverLink());
+    client.registerOperation(document: 'query TypeName { __typename }');
+    await client.writeJsonOperation(
+      name: 'TypeName',
+      data: {'__typename': 'Query'},
+    );
+    final events = StreamIterator(
+      client.request<_TestData>(
+        name: 'TypeName',
+        executionPolicy: .cacheFirst,
+        decoder: _tdJson,
+      ),
+    );
+    addTearDown(events.cancel);
+    expect(await events.moveNext(), isTrue);
+    // __typename alone is not a notification dependency.
+    await client.writeJsonOperation(name: 'TypeName', data: {});
+    expect(await client.readJsonOperation(name: 'TypeName'), isNull);
+  });
+
+  test(
+    'one-shot copies of validated projections cannot mutate the shared result',
+    () async {
+      final client = create(_NeverLink());
+      client.registerOperation(document: 'query Q {users {id name}}');
+      await client.writeJsonOperation(
+        name: 'Q',
+        data: {
+          'users': [
+            {'id': '1', 'name': 'old'},
+          ],
+        },
+      );
+      final events = StreamIterator(
+        client.request<_TestData>(
+          name: 'Q',
+          executionPolicy: .cacheFirst,
+          decoder: _tdJson,
+        ),
+      );
+      addTearDown(events.cancel);
+      expect(await events.moveNext(), isTrue);
+      final before = client.readOperation<_TestData>(
+        name: 'Q',
+        decoder: _tdJson,
+        jsonDecoder: _TestData.new,
+      );
+      await client.writeJsonOperation(
+        name: 'Q',
+        data: {
+          'users': [
+            {'id': '1', 'name': 'new'},
+          ],
+        },
+      );
+      expect((await before)!['users'][0]['name'], 'old');
+      final now = (await client.readJsonOperation(name: 'Q'))!;
+      now['users'][0]['name'] = 'changed by caller';
+      expect(
+        (await client.readJsonOperation(name: 'Q'))!['users'][0]['name'],
+        'new',
+      );
+    },
+  );
+
   test(
     'partial metadata is delivered once, only to the network origin',
     () async {

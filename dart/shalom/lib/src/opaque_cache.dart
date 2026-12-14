@@ -34,6 +34,7 @@ class _Projection {
   final String? anchor;
   final listeners = <int, StreamController<GraphQLData<JsonObject>>>{};
   bool hasEmitted = false;
+  int validatedAt = -1;
   JsonObject? current;
 }
 
@@ -143,6 +144,9 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   final _byId = <int, _Projection>{};
   bool _batch = false, _closed = false, _busy = false;
   int _nextId = 1;
+  // Reuse a projection only if it was read from this exact committed state.
+  // Even an unobserved change invalidates reuse; a staged window does not.
+  int _revision = 0;
   _PendingWrite? _pending;
   final Object? Function(
     Pointer<Void>,
@@ -304,6 +308,10 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   }) {
     _enter();
     try {
+      final group = _byKey[(name, _variablesKey(variables), fragmentAnchor)];
+      if (group != null && group.validatedAt == _revision) {
+        return _mutableCopy(group.current) as JsonObject?;
+      }
       final result = _project(
         _command('read', name: name, vars: variables, anchor: fragmentAnchor),
         freeze: false,
@@ -312,6 +320,14 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     } finally {
       _busy = false;
     }
+  }
+
+  static Object? _mutableCopy(Object? value) {
+    if (value is List) return value.map(_mutableCopy).toList();
+    if (value is JsonObject) {
+      return value.map((key, child) => MapEntry(key, _mutableCopy(child)));
+    }
+    return value;
   }
 
   /// Replay a complete cached value and publish immutable snapshots only
@@ -387,6 +403,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
       freeze: true,
     );
     final snapshot = result as JsonObject?;
+    group.validatedAt = _revision;
     final deleted =
         snapshot == null &&
         group.hasEmitted &&
@@ -465,6 +482,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     bool last, [
     NetworkDelivery? delivery,
   ]) {
+    if (last && start != -2) _revision++;
     _publish(
       start == -2
           ? _command('cancel')
@@ -595,6 +613,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     _finishPending();
     _enter();
     try {
+      _revision++;
       final result = _command('delete', name: id);
       if (result == false) return false;
       _publish(result);
@@ -609,6 +628,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     _finishPending();
     _enter();
     try {
+      _revision++;
       final result = _command('evict', name: name, vars: variables);
       if (result == false) return false;
       _publish(result);
@@ -640,6 +660,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     if (_pending != null) return 0;
     _enter();
     try {
+      _revision++;
       final result = _command('gc');
       return result as int;
     } finally {
@@ -664,6 +685,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
             delivery: identical(group, source) ? delivery : null,
           );
         } catch (error, stack) {
+          group.validatedAt = -1;
           group.current = null;
           for (final listener in group.listeners.values) {
             listener.addError(error, stack);
@@ -704,6 +726,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     _finishPending();
     _enter();
     try {
+      if (action == 1) _revision++;
       _command('checkpoint', watch: action);
     } finally {
       _busy = false;

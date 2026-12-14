@@ -35,6 +35,24 @@ for mode in --frb --batch; do
 done
 ```
 
+### Input responsiveness during a queued read/merge/write burst
+
+A separate Linux profile-mode app replay started with 1,000 records and
+published 120 distinct subscription updates at 12/s. The app read the
+registered query, merged one delta, and wrote the entire list per update.
+On the previous opaque backend (`99f25f1`), all 120 updates arrived in order,
+but a 100 ms timer ran **11.3 seconds late** during the matched input trial.
+After adding an event-loop break between accumulated one-shot projection
+work and its consumer, three runs delivered all 120 updates in order, showed
+the final count of 1,120, and recorded **no timer excess above 150 ms**.
+In the matched trial, all 18 keyboard probes sent during publication and
+drain reached the app; the slowest key-down acknowledgment took 115 ms.
+
+This fixes starvation across chained Futures, not the cost of a single
+synchronous projection or model decode. Publish-to-cache p95 was still
+3.31 s versus 3.34 s before the change. These measurements do not establish
+frame-rate performance or sustainable throughput at 12 full-list writes/s.
+
 ## Dart client CI measurements
 
 The **Dart client** CodSpeed job measures elapsed time from a changed write
