@@ -49,6 +49,7 @@ extension type DogFragRef.fromInput(shalom_core.ObservedRefInput _inner) {
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: DogFragData.fromShalomValue,
+      jsonDecoder: DogFragData.fromCache,
     );
   }
 
@@ -63,6 +64,7 @@ extension type DogFragRef.fromInput(shalom_core.ObservedRefInput _inner) {
     return client.subscribeToFragment<DogFragData>(
       ref: _inner,
       decoder: DogFragData.fromShalomValue,
+      jsonDecoder: DogFragData.fromCache,
     );
   }
 }

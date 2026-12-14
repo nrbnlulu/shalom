@@ -2,6 +2,7 @@ export 'src/rust/frb_generated.dart' show RustLib;
 export 'src/runtime_client.dart';
 export 'src/optimistic_mutation_response.dart';
 export 'src/cache_proxy.dart' show CacheProxy;
+export 'src/immutable_json.dart' show immutableCacheData;
 
 export 'src/shalom_core_base.dart';
 export 'src/scalar.dart';
@@ -16,6 +17,7 @@ export 'src/transport/link.dart'
     show
         GraphQLLink,
         GraphQLLinkPayload,
+        DartGraphQLLinkPayload,
         ParsedGraphQLLinkPayload,
         RawGraphQLLinkPayload,
         ShalomClient;

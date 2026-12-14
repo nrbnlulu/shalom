@@ -55,6 +55,10 @@ Future<void> main(List<String> args) async {
   var done = Completer<void>();
   const timeout = Duration(seconds: 90);
   try {
+    if (client.usesOpaqueCache !=
+        const bool.fromEnvironment('SHALOM_OPAQUE_CACHE')) {
+      throw StateError('Requested cache backend is unavailable');
+    }
     client.registerOperation(document: fixture.query);
     for (var i = 0; i < watchers; ++i) {
       subscriptions.add(
@@ -65,6 +69,7 @@ Future<void> main(List<String> args) async {
               retryDelay: const RetryDelay.disabled(),
               decoder: (value) =>
                   _Items(data: value.toJsonValue() as JsonObject),
+              jsonDecoder: (data) => _Items(data: data),
             )
             .listen((event) {
               if (event is! GraphQLData<_Items>) {

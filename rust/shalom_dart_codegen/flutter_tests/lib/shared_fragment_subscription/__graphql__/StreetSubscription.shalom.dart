@@ -73,6 +73,7 @@ class StreetSubscriptionData
     return await cache.readOperation<StreetSubscriptionData>(
       name: 'StreetSubscription',
       decoder: fromShalomValue,
+      jsonDecoder: fromJson,
     );
   }
 
@@ -317,6 +318,7 @@ final class StreetSubscriptionObservable {
       name: operation$Name(),
 
       decoder: StreetSubscriptionData.fromShalomValue,
+      jsonDecoder: StreetSubscriptionData.fromJson,
       executionPolicy: executionPolicy,
       retryDelay: retryDelay,
       autoRefetch: autoRefetch,

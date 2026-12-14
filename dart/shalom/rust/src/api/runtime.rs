@@ -470,6 +470,12 @@ pub async fn write_optimistic(
         .map(u64::from)
 }
 
+/// Keep the current value and relinquish this write's rollback capability.
+#[frb(sync)]
+pub fn release_optimistic(handle: &RuntimeHandle, write_id: u64) {
+    handle.runtime.release_optimistic(write_id.into());
+}
+
 /// Undo a previous `write_optimistic` call.  No-op if the ID is not found.
 #[frb]
 pub async fn rollback_optimistic(handle: &RuntimeHandle, write_id: u64) -> anyhow::Result<()> {

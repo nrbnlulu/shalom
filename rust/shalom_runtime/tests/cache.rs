@@ -3161,3 +3161,104 @@ async fn reregistered_unwrapped_operation_observes_status_changes() {
         .unwrap();
     assert_eq!(changed.data["recordings"][0]["status"], "COMPLETED");
 }
+
+#[test]
+fn serde_cache_helpers_are_send() {
+    fn require_send<T: Send>() {}
+    require_send::<shalom_runtime::normalization::Normalizer<'static>>();
+    require_send::<shalom_runtime::read::CacheReader<'static>>();
+}
+
+#[test]
+fn staged_windows_reject_invalid_ranges_before_editing_the_cache() {
+    let (rt, _) = build_ctx(
+        "type Query { users: [User!] } type User { id: ID! }",
+        "query Q { users { id } }",
+    );
+    rt.register_operation("query Q { users { id } }").unwrap();
+    let mut stage = shalom_runtime::cache::NormalizedCache::default();
+    let write = |stage: &mut _, data: &Value, range| {
+        rt.write_operation_window(stage, "Q", None, data, range, &Default::default())
+    };
+    let users = json!({"users":[{"id":"1"},{"id":"2"}]});
+    for input in [json!({"users":null}), json!({})] {
+        assert!(write(&mut stage, &input, 0..1).is_err());
+    }
+    assert!(write(&mut stage, &users, 1..2).is_err());
+    assert_eq!(stage.keys().count(), 0);
+    write(&mut stage, &users, 0..1).unwrap();
+    write(&mut stage, &users, 1..2).unwrap();
+    assert!(stage.get("User:2").is_some());
+}
+
+#[test]
+fn partial_fragment_replacement_invalidates_plans_even_on_registration_error() {
+    let (rt, _) = build_ctx(
+        "type Query { user: User } type User { id: ID!, age: Int }",
+        "query Q { user { id } }",
+    );
+    rt.register_fragment("fragment A on User { id }").unwrap();
+    let before = rt.cache_generation();
+    assert!(rt.register_operation("fragment A on User { age } fragment User on User { ...A } query Bad { user { ...User } }").is_err());
+    assert!(rt.cache_generation() > before);
+}
+
+#[test]
+fn reusable_plans_follow_fragment_replacements_for_reads_writes_and_windows() {
+    let (rt, _) = build_ctx(
+        "type Query { users: [User!]! } type User { id: ID!, name: String!, age:Int }",
+        "query Initial {users{id}}",
+    );
+    rt.register_operation("fragment A on User { id } query Q {users { ...A }}")
+        .unwrap();
+    let mut stage = shalom_runtime::cache::NormalizedCache::default();
+    let plans = shalom_runtime::selection::SelectionPlans::default();
+    let data = json!({"users":[{"id":"1","name":"Alice","age":37}]});
+    rt.write_operation_to_cache(&mut stage, "Q", None, None, &data, &plans)
+        .unwrap();
+    let read = || {
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans,
+        )
+        .unwrap()
+    };
+    assert_eq!(read().data, json!({"users":[{"id":"1"}]}));
+    rt.register_fragment("fragment A on User { name }").unwrap();
+    assert!(!read().missing_refs.is_empty());
+    rt.write_operation_to_cache(&mut stage, "Q", None, None, &data, &plans)
+        .unwrap();
+    assert_eq!(
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans
+        )
+        .unwrap()
+        .data,
+        json!({"users":[{"id":"1","name":"Alice"}]})
+    );
+    rt.register_fragment("fragment A on User { age }").unwrap();
+    rt.write_operation_window(&mut stage, "Q", None, &data, 0..1, &plans)
+        .unwrap();
+    assert_eq!(
+        rt.read_operation_from_cache(
+            &stage,
+            "Q",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans
+        )
+        .unwrap()
+        .data,
+        json!({"users":[{"id":"1","age":37}]})
+    );
+}

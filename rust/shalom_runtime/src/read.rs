@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
@@ -10,23 +9,25 @@ use shalom_core::operation::types::{FieldSelection, SelectionKind};
 use shalom_core::schema::types::GraphQLAny;
 
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
+use crate::json_value::{CacheScalar, JsonOutput, SerdeOutput};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
-    field_cache_key, field_path_segment, resolve_multitype_selections, resolve_object_selections,
-    selection_get_observed_fragments,
+    SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
+    resolve_object_selections,
 };
 
 #[derive(Debug, Clone)]
-pub struct ReadResult {
-    pub data: Value,
+pub struct ReadResult<V = Value> {
+    pub data: V,
     pub used_refs: HashSet<String>,
     pub missing_refs: HashSet<String>,
 }
 
-pub struct CacheReader<'a> {
+pub struct CacheReader<'a, S: CacheScalar = Value, O: JsonOutput<S> = SerdeOutput> {
     global_ctx: SharedShalomGlobalContext,
-    cache: &'a NormalizedCache,
+    cache: &'a NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
+    output: O,
 }
 
 impl<'a> CacheReader<'a> {
@@ -35,17 +36,36 @@ impl<'a> CacheReader<'a> {
         cache: &'a NormalizedCache,
         variables: Option<&'a Map<String, Value>>,
     ) -> Self {
+        Self::with_output(global_ctx, cache, variables, SerdeOutput)
+    }
+}
+
+impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
+    pub fn with_output(
+        global_ctx: SharedShalomGlobalContext,
+        cache: &'a NormalizedCache<S>,
+        variables: Option<&'a Map<String, Value>>,
+        output: O,
+    ) -> Self {
         Self {
             global_ctx,
             cache,
             variables,
+            output,
         }
     }
 
-    pub fn read_operation(&self, op_ctx: &SharedOpCtx) -> anyhow::Result<ReadResult> {
+    pub fn read_operation(&self, op_ctx: &SharedOpCtx) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_operation_with_plans(op_ctx, &SelectionPlans::default())
+    }
+    pub(crate) fn read_operation_with_plans(
+        &self,
+        op_ctx: &SharedOpCtx,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data = self.read_operation_value(op_ctx, &mut refs, &mut missing_refs)?;
+        let data = self.read_operation_value(plans, op_ctx, &mut refs, &mut missing_refs)?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -55,10 +75,11 @@ impl<'a> CacheReader<'a> {
 
     fn read_operation_value(
         &self,
+        plans: &SelectionPlans,
         op_ctx: &SharedOpCtx,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<O::Value> {
         let root_key = match op_ctx.op_type() {
             shalom_core::operation::types::OperationType::Query => "ROOT_QUERY",
             shalom_core::operation::types::OperationType::Mutation => "ROOT_MUTATION",
@@ -68,7 +89,7 @@ impl<'a> CacheReader<'a> {
 
         let root_record = self.cache.get(&root_key);
         let selections = resolve_object_selections(op_ctx.get_root(), &self.global_ctx);
-        let mut output = Map::new();
+        let mut output = Vec::with_capacity(selections.len());
 
         for selection in selections {
             let field_name = selection.self_selection_name().clone();
@@ -83,6 +104,7 @@ impl<'a> CacheReader<'a> {
             }
 
             let value = self.read_field(
+                plans,
                 &selection,
                 cached_value,
                 &root_key,
@@ -91,20 +113,29 @@ impl<'a> CacheReader<'a> {
                 missing_refs,
             )?;
 
-            output.insert(field_name.clone(), value);
+            output.push((field_name, value));
         }
 
-        Ok(Value::Object(output))
+        self.output.object(output)
     }
 
     pub fn read_fragment(
         &self,
         fragment: &SharedFragmentContext,
         root_ref: &str,
-    ) -> anyhow::Result<ReadResult> {
+    ) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_fragment_with_plans(fragment, root_ref, &SelectionPlans::default())
+    }
+    pub(crate) fn read_fragment_with_plans(
+        &self,
+        fragment: &SharedFragmentContext,
+        root_ref: &str,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data = self.read_fragment_value(fragment, root_ref, &mut refs, &mut missing_refs)?;
+        let data =
+            self.read_fragment_value(plans, fragment, root_ref, &mut refs, &mut missing_refs)?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -114,28 +145,19 @@ impl<'a> CacheReader<'a> {
 
     fn read_fragment_value(
         &self,
+        plans: &SelectionPlans,
         fragment: &SharedFragmentContext,
         root_ref: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
-        let cached_value: Cow<'_, CacheValue> =
-            if let Some(locator) = self.cache.ref_locator(root_ref) {
-                match self.cache.resolve_locator_ref(locator) {
-                    Some(value) => Cow::Borrowed(value),
-                    None => {
-                        missing_refs.insert(root_ref.to_string());
-                        return Ok(Value::Null);
-                    }
-                }
-            } else if self.cache.get(root_ref).is_some() {
-                Cow::Owned(CacheValue::Ref(root_ref.to_string()))
-            } else {
-                missing_refs.insert(root_ref.to_string());
-                return Ok(Value::Null);
-            };
+    ) -> anyhow::Result<O::Value> {
+        let Some(cached_value) = self.cache.fragment_anchor(root_ref) else {
+            missing_refs.insert(root_ref.to_string());
+            return self.output.json(Value::Null);
+        };
 
         self.read_root_object(
+            plans,
             fragment,
             cached_value.as_ref(),
             root_ref,
@@ -147,18 +169,19 @@ impl<'a> CacheReader<'a> {
     #[allow(clippy::too_many_arguments)]
     fn read_field(
         &self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
-        cached_value: Option<&CacheValue>,
+        cached_value: Option<&CacheValue<S>>,
         parent_ref_key: &str,
         field_segment: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<O::Value> {
         let field_ref_key = format!("{}.{}", parent_ref_key, field_segment);
 
         let Some(cached_value) = cached_value else {
             missing_refs.insert(field_ref_key);
-            return Ok(Value::Null);
+            return self.output.json(Value::Null);
         };
 
         if let CacheValue::Scalar(v) = cached_value
@@ -167,12 +190,12 @@ impl<'a> CacheReader<'a> {
             if !selection.kind.is_optional() {
                 missing_refs.insert(field_ref_key);
             }
-            return Ok(Value::Null);
+            return self.output.json(Value::Null);
         }
 
         match &selection.kind {
             SelectionKind::Scalar(_) | SelectionKind::Enum(_) => match cached_value {
-                CacheValue::Scalar(value) => Ok(value.clone()),
+                CacheValue::Scalar(value) => self.output.scalar(value),
                 _ => Err(anyhow::anyhow!(
                     "expected scalar for field {}",
                     selection.self_selection_name()
@@ -182,6 +205,7 @@ impl<'a> CacheReader<'a> {
                 CacheValue::List(items) => {
                     let list_ref_key = format!("{}.{}", parent_ref_key, field_segment);
                     self.read_list(
+                        plans,
                         list_sel,
                         items,
                         parent_ref_key,
@@ -199,6 +223,7 @@ impl<'a> CacheReader<'a> {
             SelectionKind::Object(_) | SelectionKind::Union(_) | SelectionKind::Interface(_) => {
                 match cached_value {
                     CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
+                        plans,
                         selection,
                         cached_value,
                         parent_ref_key,
@@ -218,19 +243,20 @@ impl<'a> CacheReader<'a> {
     #[allow(clippy::too_many_arguments)]
     fn read_object(
         &self,
+        plans: &SelectionPlans,
         selection: &FieldSelection,
-        cached_value: &CacheValue,
+        cached_value: &CacheValue<S>,
         parent_ref_key: &str,
         field_segment: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<O::Value> {
         let (record, entity_key) = match cached_value {
             CacheValue::Ref(key) => match self.cache.get(key) {
                 Some(record) => (record, Some(key.as_str())),
                 None => {
                     missing_refs.insert(key.clone());
-                    return Ok(Value::Null);
+                    return self.output.json(Value::Null);
                 }
             },
             CacheValue::Object(record) => (record, None),
@@ -242,34 +268,13 @@ impl<'a> CacheReader<'a> {
             }
         };
 
-        let (_typename, selections, is_union_interface) = match &selection.kind {
-            SelectionKind::Object(obj) => (
-                obj.common.schema_typename.clone(),
-                resolve_object_selections(&obj.common, &self.global_ctx),
-                false,
+        let (typename, is_union_interface) = match &selection.kind {
+            SelectionKind::Object(obj) => (obj.common.schema_typename.clone(), false),
+            SelectionKind::Union(_) | SelectionKind::Interface(_) => (
+                cached_typename_from_record(record)
+                    .ok_or_else(|| anyhow::anyhow!("polymorphic selection missing __typename"))?,
+                true,
             ),
-            SelectionKind::Union(union) => {
-                let typename = cached_typename_from_record(record)
-                    .ok_or_else(|| anyhow::anyhow!("union selection missing __typename"))?;
-                (
-                    typename.clone(),
-                    resolve_multitype_selections(&union.common.common, &typename, &self.global_ctx),
-                    true,
-                )
-            }
-            SelectionKind::Interface(interface) => {
-                let typename = cached_typename_from_record(record)
-                    .ok_or_else(|| anyhow::anyhow!("interface selection missing __typename"))?;
-                (
-                    typename.clone(),
-                    resolve_multitype_selections(
-                        &interface.common.common,
-                        &typename,
-                        &self.global_ctx,
-                    ),
-                    true,
-                )
-            }
             _ => return Err(anyhow::anyhow!("expected object-like selection")),
         };
 
@@ -279,13 +284,14 @@ impl<'a> CacheReader<'a> {
         } else {
             entity_key.unwrap_or(&path_key).to_string()
         };
-        let observed_frags = selection_get_observed_fragments(selection, &self.global_ctx);
+        let plan = plans.object(selection, &typename, &self.global_ctx);
+        let observed_frags = &plan.observed;
         let scope_start = (!observed_frags.is_empty()).then(|| refs.begin_scope());
         refs.insert(object_ref_key.clone());
 
-        let mut output = Map::new();
+        let mut output = Vec::with_capacity(plan.fields.len() + observed_frags.len());
 
-        for selection in selections {
+        for selection in &plan.fields {
             let field_name = selection.self_selection_name().clone();
             let cache_key = field_cache_key(&field_name, &selection.arguments, self.variables);
             let field_segment =
@@ -297,7 +303,8 @@ impl<'a> CacheReader<'a> {
                 refs.insert(field_ref_key);
             }
             let value = self.read_field(
-                &selection,
+                plans,
+                selection,
                 cached_value,
                 &object_ref_key,
                 &field_segment,
@@ -305,38 +312,39 @@ impl<'a> CacheReader<'a> {
                 missing_refs,
             )?;
 
-            output.insert(field_name.clone(), value);
+            output.push((field_name, value));
         }
 
         if let Some(scope_start) = scope_start {
             refs.claim_since(scope_start);
-            for frag_name in &observed_frags {
-                output.insert(
+            for frag_name in observed_frags {
+                output.push((
                     format!("${frag_name}"),
-                    json!({
+                    self.output.json(json!({
                         "__shalom_observed_ref": {
                             "observable_id": frag_name,
                             "anchor": object_ref_key,
                         }
-                    }),
-                );
+                    }))?,
+                ));
             }
         }
 
-        Ok(Value::Object(output))
+        self.output.object(output)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn read_list(
         &self,
+        plans: &SelectionPlans,
         list_sel: &shalom_core::operation::types::ListSelection,
-        cached_items: &[CacheValue],
+        cached_items: &[CacheValue<S>],
         parent_ref_key: &str,
         field_segment: &str,
         list_ref_key: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<O::Value> {
         let mut output = Vec::with_capacity(cached_items.len());
         for (idx, cached_item) in cached_items.iter().enumerate() {
             let item_segment = format!("{}[{}]", field_segment, idx);
@@ -348,19 +356,20 @@ impl<'a> CacheReader<'a> {
                 if !list_sel.of_kind.is_optional() {
                     missing_refs.insert(item_ref_key);
                 }
-                output.push(Value::Null);
+                output.push(self.output.json(Value::Null)?);
                 continue;
             }
 
             let value = match &list_sel.of_kind {
                 SelectionKind::Scalar(_) | SelectionKind::Enum(_) => match cached_item {
-                    CacheValue::Scalar(value) => value.clone(),
+                    CacheValue::Scalar(value) => self.output.scalar(value)?,
                     _ => return Err(anyhow::anyhow!("expected scalar list item at {idx}")),
                 },
                 SelectionKind::Object(_)
                 | SelectionKind::Union(_)
                 | SelectionKind::Interface(_) => match cached_item {
                     CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
+                        plans,
                         &FieldSelection::new(
                             selection_common_for_list_item(),
                             list_sel.of_kind.clone(),
@@ -378,6 +387,7 @@ impl<'a> CacheReader<'a> {
                     CacheValue::List(inner_items) => {
                         refs.insert(item_ref_key.clone());
                         self.read_list(
+                            plans,
                             inner_list,
                             inner_items,
                             parent_ref_key,
@@ -392,23 +402,24 @@ impl<'a> CacheReader<'a> {
             };
             output.push(value);
         }
-        Ok(Value::Array(output))
+        self.output.list(output)
     }
 
     fn read_root_object(
         &self,
+        plans: &SelectionPlans,
         fragment: &SharedFragmentContext,
-        cached_value: &CacheValue,
+        cached_value: &CacheValue<S>,
         object_ref_key: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<O::Value> {
         let (record, _entity_key) = match cached_value {
             CacheValue::Ref(key) => match self.cache.get(key) {
                 Some(record) => (record, Some(key.as_str())),
                 None => {
                     missing_refs.insert(key.clone());
-                    return Ok(Value::Null);
+                    return self.output.json(Value::Null);
                 }
             },
             CacheValue::Object(record) => (record, None),
@@ -448,7 +459,7 @@ impl<'a> CacheReader<'a> {
             ),
         };
 
-        let mut output = Map::new();
+        let mut output = Vec::with_capacity(selections.len());
         refs.insert(object_ref_key.to_string());
 
         for selection in selections {
@@ -463,6 +474,7 @@ impl<'a> CacheReader<'a> {
                 refs.insert(field_ref_key);
             }
             let value = self.read_field(
+                plans,
                 &selection,
                 cached_value,
                 object_ref_key,
@@ -471,7 +483,7 @@ impl<'a> CacheReader<'a> {
                 missing_refs,
             )?;
 
-            output.insert(field_name.clone(), value);
+            output.push((field_name, value));
         }
 
         if is_union_interface && cached_typename_from_record(record).is_none() {
@@ -481,13 +493,13 @@ impl<'a> CacheReader<'a> {
             ));
         }
 
-        Ok(Value::Object(output))
+        self.output.object(output)
     }
 }
 
-fn cached_typename_from_record(record: &CacheRecord) -> Option<String> {
+fn cached_typename_from_record<S: CacheScalar>(record: &CacheRecord<S>) -> Option<String> {
     record.get("__typename").and_then(|value| match value {
-        CacheValue::Scalar(Value::String(s)) => Some(s.clone()),
+        CacheValue::Scalar(scalar) => scalar.string(),
         _ => None,
     })
 }

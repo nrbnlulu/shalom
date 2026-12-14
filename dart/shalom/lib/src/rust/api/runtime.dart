@@ -111,6 +111,15 @@ Future<BigInt> writeOptimistic({
   data: data,
 );
 
+/// Keep the current value and relinquish this write's rollback capability.
+void releaseOptimistic({
+  required RuntimeHandle handle,
+  required BigInt writeId,
+}) => RustLib.instance.api.crateApiRuntimeReleaseOptimistic(
+  handle: handle,
+  writeId: writeId,
+);
+
 /// Undo a previous `write_optimistic` call.  No-op if the ID is not found.
 Future<void> rollbackOptimistic({
   required RuntimeHandle handle,

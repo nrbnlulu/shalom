@@ -49,6 +49,7 @@ extension type ToyFragRef.fromInput(shalom_core.ObservedRefInput _inner) {
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: ToyFragData.fromShalomValue,
+      jsonDecoder: ToyFragData.fromCache,
     );
   }
 
@@ -63,6 +64,7 @@ extension type ToyFragRef.fromInput(shalom_core.ObservedRefInput _inner) {
     return client.subscribeToFragment<ToyFragData>(
       ref: _inner,
       decoder: ToyFragData.fromShalomValue,
+      jsonDecoder: ToyFragData.fromCache,
     );
   }
 }

@@ -45,15 +45,16 @@ abstract class $UpdateUserMutation {
 
     List<shalom_core.OperationRef>? invalidateOperations,
   }) async {
+    final vars$ = UpdateUserMutationVariables(id: id, name: name);
+
     final response = await _client.mutate<UpdateUserMutationData>(
       name: operation$Name(),
 
-      variables: UpdateUserMutationVariables(
-        id: id,
-        name: name,
-      ).toShalomValue(),
+      variables: _client.usesOpaqueCache ? null : vars$.toShalomValue(),
+      jsonVariables: _client.usesOpaqueCache ? vars$.toJson() : null,
 
       decoder: UpdateUserMutationData.fromShalomValue,
+      jsonDecoder: UpdateUserMutationData.fromCache,
     );
     if (invalidateOperations != null && response is shalom_core.GraphQLData) {
       for (final op$ in invalidateOperations) {
@@ -107,9 +108,11 @@ abstract class $UpdateUserMutation {
     final response = await _client.mutate<UpdateUserMutationData>(
       name: operation$Name(),
 
-      variables: vars.toShalomValue(),
+      variables: _client.usesOpaqueCache ? null : vars.toShalomValue(),
+      jsonVariables: _client.usesOpaqueCache ? vars.toJson() : null,
 
       decoder: UpdateUserMutationData.fromShalomValue,
+      jsonDecoder: UpdateUserMutationData.fromCache,
     );
     if (response case shalom_core.GraphQLData(data: final data)) {
       await update(CacheProxy(_client), data);
@@ -167,9 +170,11 @@ abstract class $UpdateUserMutation {
       final graphqlResponse = await _client.mutate<UpdateUserMutationData>(
         name: operation$Name(),
 
-        variables: vars.toShalomValue(),
+        variables: _client.usesOpaqueCache ? null : vars.toShalomValue(),
+        jsonVariables: _client.usesOpaqueCache ? vars.toJson() : null,
 
         decoder: UpdateUserMutationData.fromShalomValue,
+        jsonDecoder: UpdateUserMutationData.fromCache,
       );
       if (graphqlResponse case shalom_core.GraphQLData(
         data: final responseData,

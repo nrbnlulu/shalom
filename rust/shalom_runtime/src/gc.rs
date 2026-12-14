@@ -6,6 +6,7 @@ use std::time::Instant;
 use web_time::Instant;
 
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
+use crate::json_value::CacheScalar;
 
 #[derive(Debug)]
 pub struct SubscriptionTracker {
@@ -69,7 +70,10 @@ impl SubscriptionTracker {
     }
 }
 
-pub fn collect_garbage(cache: &mut NormalizedCache, active_keys: &HashSet<String>) -> Vec<String> {
+pub fn collect_garbage<S: CacheScalar>(
+    cache: &mut NormalizedCache<S>,
+    active_keys: &HashSet<String>,
+) -> Vec<String> {
     let mut keep = HashSet::new();
     for root in ["ROOT_QUERY", "ROOT_MUTATION", "ROOT_SUBSCRIPTION"] {
         prune_stale_root_fields(cache, root, active_keys);
@@ -129,7 +133,11 @@ pub fn collect_garbage(cache: &mut NormalizedCache, active_keys: &HashSet<String
 /// that no active subscription still references before computing
 /// reachability, so unsubscribed root fields (and entities only reachable
 /// through them) become eligible for eviction.
-fn prune_stale_root_fields(cache: &mut NormalizedCache, root: &str, active_keys: &HashSet<String>) {
+fn prune_stale_root_fields<S: CacheScalar>(
+    cache: &mut NormalizedCache<S>,
+    root: &str,
+    active_keys: &HashSet<String>,
+) {
     if let Some(record) = cache.get_mut(root) {
         record.retain(|field_key, _| {
             field_key == "__typename" || active_keys.contains(&format!("{root}.{field_key}"))
@@ -137,7 +145,7 @@ fn prune_stale_root_fields(cache: &mut NormalizedCache, root: &str, active_keys:
     }
 }
 
-fn collect_record_refs(record: &CacheRecord) -> HashSet<String> {
+fn collect_record_refs<S>(record: &CacheRecord<S>) -> HashSet<String> {
     let mut refs = HashSet::new();
     for value in record.values() {
         collect_value_refs(value, &mut refs);
@@ -145,7 +153,7 @@ fn collect_record_refs(record: &CacheRecord) -> HashSet<String> {
     refs
 }
 
-fn collect_value_refs(value: &CacheValue, refs: &mut HashSet<String>) {
+fn collect_value_refs<S>(value: &CacheValue<S>, refs: &mut HashSet<String>) {
     match value {
         CacheValue::Ref(key) => {
             refs.insert(key.clone());
