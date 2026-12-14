@@ -4,6 +4,10 @@ import 'dart:io';
 
 import 'package:shalom/shalom.dart';
 
+import 'callback_accessors.dart';
+
+import 'package:collection/collection.dart';
+
 import 'subscribers.dart' as fixture;
 
 class _Data implements StreamCompat, OperationInterface {
@@ -35,7 +39,10 @@ Future<void> main(List<String> args) async {
 }
 
 Future<Map<String, Object?>> runObservedCache(List<String> args) async {
-  final retained = args.contains('--retained');
+  final callbacks = args.contains('--callbacks');
+  final retained = callbacks || args.contains('--retained');
+  final patched =
+      retained && installAccessors(args.first, callbacks: callbacks);
   final count = int.parse(Platform.environment['BENCH_ITEMS'] ?? '1000');
   final samples = int.parse(Platform.environment['BENCH_SAMPLES'] ?? '20');
   final watchers = int.parse(Platform.environment['BENCH_WATCHERS'] ?? '10');
@@ -71,7 +78,8 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
       },
     ),
   };
-  void receive(JsonObject data) {
+  final seen = List.filled(watchers, -1);
+  void receive(int watcher, JsonObject data) {
     if (data['items'][0]['title'] != 'revision $expected') {
       throw StateError('Out-of-order projection');
     }
@@ -80,6 +88,8 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
         previous!['items'][0]['title'] != 'revision ${expected - 1}') {
       throw StateError('Previous snapshot mutated');
     }
+    if (seen[watcher] == expected) throw StateError('Duplicate delivery');
+    seen[watcher] = expected;
     delivered++;
     if (delivered == watchers) {
       if (retained) previous = data;
@@ -110,7 +120,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
               retryDelay: const RetryDelay.disabled(),
             )
             .listen((event) {
-              if (event is GraphQLData<_Data>) receive(event.data.data);
+              if (event is GraphQLData<_Data>) receive(i, event.data.data);
             }),
       );
     }
@@ -173,8 +183,19 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
     if (delivered != watchers) {
       throw StateError('Identical write emitted an event');
     }
+    if (retained && !const DeepCollectionEquality().equals(previous, payload)) {
+      throw StateError('Full projection mismatch');
+    }
     return {
-      'backend': retained ? 'retained' : 'frb',
+      'backend': callbacks
+          ? 'callbacks'
+          : retained
+          ? 'retained'
+          : 'frb',
+      'vm_has_json_exports': patched,
+      'raw_us': {
+        for (final e in measure.entries) e.key: [...e.value],
+      },
       'items': count,
       'watchers': watchers,
       'unit': 'ms',

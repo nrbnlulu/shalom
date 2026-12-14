@@ -44,7 +44,7 @@ macro_rules! dart_api {
 
         impl DartApi {
             unsafe fn load(table: &ApiTable) -> Option<Self> {
-                if table.major != 2 || table.minor < 8 {
+                if table.major != 2 {
                     return None;
                 }
                 let mut entries = std::collections::HashMap::new();
