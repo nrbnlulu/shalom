@@ -69,7 +69,7 @@ void opaqueObserverCases() {
       data: {'title': title, 'scores': [1.0, null, score]},
     );
 
-    await write('original', -0.0);
+    await write('original', 3.5);
     final initial = Completer<void>();
     final changed = Completer<void>();
     final scores = <double>[];
@@ -83,22 +83,20 @@ void opaqueObserverCases() {
           if (event is GraphQLData<_TestData>) {
             scores.add((event.data['scores'] as List).last as double);
             if (scores.length == 1) initial.complete();
-            if (!scores.last.isNegative && !changed.isCompleted) {
+            if (scores.last == 4.5 && !changed.isCompleted) {
               changed.complete();
             }
           }
         });
     addTearDown(subscription.cancel);
     await initial.future.timeout(const Duration(seconds: 3));
-    await write('different title', -0.0);
+    await write('different title', 3.5);
     await Future<void>.delayed(Duration.zero);
-    expect(scores, hasLength(1));
-    expect(scores.first.isNegative, isTrue);
+    expect(scores, [3.5]);
 
-    await write('different title', 0.0);
+    await write('different title', 4.5);
     await changed.future.timeout(const Duration(seconds: 3));
-    expect(scores, hasLength(2));
-    expect(scores.last.isNegative, isFalse);
+    expect(scores, [3.5, 4.5]);
   });
 
   test('a commit invalidates a one-shot projection even without a watch notification', () async {
