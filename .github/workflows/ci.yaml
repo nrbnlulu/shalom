@@ -9,6 +9,23 @@ on:
             - main
 
 jobs:
+    python-lint:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Set up uv
+              uses: astral-sh/setup-uv@v10.4.2
+              with:
+                  version-file: pyproject.toml
+                  python-version: "3.14"
+
+            - name: Check the GIF search server lockfile
+              run: uv lock --check --project examples/flutter/gif_search/server
+
+            - name: Lint Python
+              run: uv run --locked --only-dev ruff check .
+
     benchmarks:
         runs-on: ubuntu-latest
         env:

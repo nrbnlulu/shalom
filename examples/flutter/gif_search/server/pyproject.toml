@@ -10,3 +10,9 @@ dependencies = [
     "strawberry-graphql[litestar]>=0.315.3",
     "uvicorn>=0.46.0",
 ]
+
+[dependency-groups]
+dev = ["ruff==0.17.7"]
+
+[tool.uv]
+required-version = "==0.13.15"

@@ -22,10 +22,12 @@ jobs:
                   python-version: "3.11"
 
             - name: Set up uv
-              uses: astral-sh/setup-uv@v3
+              uses: astral-sh/setup-uv@v10.4.2
+              with:
+                  version-file: pyproject.toml
 
             - name: Install docs dependencies
-              run: uv sync
+              run: uv sync --locked --no-dev
 
             - name: Publish docs
-              run: uv run -- mkdocs gh-deploy --force --clean
+              run: uv run --locked --no-dev -- mkdocs gh-deploy --force --clean
