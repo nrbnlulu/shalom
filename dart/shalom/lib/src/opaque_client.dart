@@ -18,15 +18,67 @@ class _OwnerWrite {
 
 /// Network subscriptions and timers deliver to this isolate. The FRB
 /// runtime supplies the schema/operation registry only; it receives no writes.
-class _OpaqueClient extends ShalomRuntimeClient
-    implements OptimisticLeaseOwner {
-  @override
+class ShalomRuntimeClient implements OptimisticLeaseOwner {
+  final rs_runtime.RuntimeHandle _handle;
+  final GraphQLLink _link;
+  bool _disposed = false;
+  static OpaqueCacheLibrary? _opaqueCacheLibrary;
+
+  /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
+  /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
+  /// URL. [nativeLibPath] optionally overrides the native library. Native
+  /// cache callbacks are registered on the isolate that owns the client.
+  ///
+  /// Call this once in `main()` before creating any links or the runtime:
+  /// ```dart
+  /// void main() async {
+  ///   WidgetsFlutterBinding.ensureInitialized();
+  ///   await ShalomRuntimeClient.initFlutterRustBridge();
+  ///   final client = ShalomRuntimeClient.create(schemaSdl: ..., link: ...);
+  ///   registerShalomDefinitions(client);
+  ///   runApp(ShalomProvider(client: client, child: const MyApp()));
+  /// }
+  /// ```
+  static Future<void> initFlutterRustBridge({
+    String? nativeLibPath,
+    rs_runtime.LogLevel? logLevel,
+  }) async {
+    _opaqueCacheLibrary = await initializeRuntimeLibrary(nativeLibPath);
+    if (logLevel != null) {
+      rs_runtime.setLogLevel(level: logLevel);
+    }
+  }
+
+  /// Create a runtime for [schemaSdl]. Synchronous init only; operational APIs
+  /// are async after construction. Call after
+  /// [initFlutterRustBridge] has completed.
+  ///
+  /// Register operations/fragments via [registerOperation] /
+  /// [registerFragment] (or the generated `registerShalomDefinitions(client)`).
+  ///
+  /// Use [runtimeConfig] to build [config] from [Duration]s (e.g. to tune the
+  /// GC sweep interval or retention grace period).
+  ///
+  /// All clients use the opaque-value cache: FFI on native and JS/Wasm interop on web.
+  static ShalomRuntimeClient create({
+    required String schemaSdl,
+    rs_runtime.RuntimeConfigInput? config,
+    required GraphQLLink link,
+    rs_runtime.LogLevel? logLevel,
+  }) {
+    final library = _opaqueCacheLibrary;
+    if (library == null) {
+      throw StateError('Call initFlutterRustBridge before creating a client');
+    }
+    final handle = rs_runtime.initRuntime(schemaSdl: schemaSdl, config: config);
+    return ShalomRuntimeClient._(handle, link, library, config);
+  }
+
   bool get usesOpaqueCache => true;
-  @override
-  Map<String, int> get opaqueCacheStats => cache.stats();
-  final OpaqueCacheLibrary native;
-  final rs_runtime.RuntimeConfigInput? config;
-  late OpaqueCacheApi cache;
+  Map<String, int> get opaqueCacheStats => _cache.stats();
+  final OpaqueCacheLibrary _library;
+  final rs_runtime.RuntimeConfigInput? _config;
+  late OpaqueCacheApi _cache;
   late final Timer _gc;
   final _observers = <int, _OwnerObserver>{};
   final _mutations = <Future<void> Function()>{};
@@ -36,31 +88,30 @@ class _OpaqueClient extends ShalomRuntimeClient
   final _readWork = Stopwatch();
   Future<void>? _readBreak;
 
-  _OpaqueClient(super.handle, super.link, this.native, this.config)
-    : super._() {
-    cache = _open();
+  ShalomRuntimeClient._(this._handle, this._link, this._library, this._config) {
+    _cache = _open();
     _gc = _scheduleGc(
       WeakReference(this),
-      Duration(milliseconds: config?.gcIntervalMs?.toInt() ?? 2000),
+      Duration(milliseconds: _config?.gcIntervalMs?.toInt() ?? 2000),
     );
   }
 
   static Timer _scheduleGc(
-    WeakReference<_OpaqueClient> owner,
+    WeakReference<ShalomRuntimeClient> owner,
     Duration interval,
   ) => Timer.periodic(interval, (timer) {
     final client = owner.target;
     if (client == null || client._disposed) {
       timer.cancel();
     } else if (client._journal.isEmpty) {
-      client.cache.collectGarbage();
+      client._cache.collectGarbage();
     }
   });
 
-  OpaqueCacheApi _open() => native.openCache(
+  OpaqueCacheApi _open() => _library.openCache(
     _handle,
     retentionGrace: Duration(
-      milliseconds: config?.retentionGraceMs?.toInt() ?? 0,
+      milliseconds: _config?.retentionGraceMs?.toInt() ?? 0,
     ),
   );
 
@@ -84,11 +135,11 @@ class _OpaqueClient extends ShalomRuntimeClient
   void _record(void Function() change, [BigInt? optimistic]) {
     _live();
     final first = optimistic != null && _journal.isEmpty;
-    if (first) cache.checkpoint(0);
+    if (first) _cache.checkpoint(0);
     try {
       change();
     } catch (_) {
-      if (first) cache.checkpoint(2);
+      if (first) _cache.checkpoint(2);
       rethrow;
     }
     if (optimistic != null || _journal.isNotEmpty) {
@@ -112,7 +163,7 @@ class _OpaqueClient extends ShalomRuntimeClient
         throw const FormatException('Cyclic observed fragment reference');
       }
       try {
-        final data = cache.read(fragment, fragmentAnchor: anchor);
+        final data = _cache.read(fragment, fragmentAnchor: anchor);
         if (data == null) {
           throw FormatException(
             'Incomplete observed fragment $fragment at $anchor',
@@ -142,7 +193,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     final vars = keep && variables != null ? _copy(variables) : variables;
     _record(() {
       try {
-        cache.write(
+        _cache.write(
           name,
           payload,
           variables: vars,
@@ -152,7 +203,7 @@ class _OpaqueClient extends ShalomRuntimeClient
       } on FormatException catch (error) {
         if (!error.message.contains('observed fragment ref')) rethrow;
         payload = _copy(_resolve(payload, {}, 0) as JsonObject);
-        cache.write(
+        _cache.write(
           name,
           payload,
           variables: vars,
@@ -165,7 +216,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     }, optimistic);
   }
 
-  @override
   Future<JsonObject?> readJsonOperation({
     required String name,
     JsonObject? variables,
@@ -175,7 +225,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     _readWork.start();
     final JsonObject? snapshot;
     try {
-      snapshot = cache.read(name, variables: variables);
+      snapshot = _cache.read(name, variables: variables);
     } finally {
       _readWork.stop();
     }
@@ -194,7 +244,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     return snapshot;
   }
 
-  @override
   Future<void> writeJsonOperation({
     required String name,
     required JsonObject data,
@@ -214,7 +263,7 @@ class _OpaqueClient extends ShalomRuntimeClient
       return;
     }
     try {
-      await cache.writeAsync(
+      await _cache.writeAsync(
         name,
         data,
         variables: variables,
@@ -228,7 +277,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     }
   }
 
-  @override
   Future<T?> readOperation<T>({
     required String name,
     required T Function(ShalomJsonValue) decoder,
@@ -243,7 +291,6 @@ class _OpaqueClient extends ShalomRuntimeClient
         : decoder(shalomJsonValue(data));
   }
 
-  @override
   Future<void> writeOperation<T extends OperationInterface>({
     required T data,
     ShalomJsonValue? variables,
@@ -253,14 +300,13 @@ class _OpaqueClient extends ShalomRuntimeClient
     variables: _vars(variables),
   );
 
-  @override
   Future<T?> readFragment<T>({
     required String fragmentName,
     required String entityKey,
     required T Function(ShalomJsonValue) decoder,
     T Function(JsonObject)? jsonDecoder,
   }) async {
-    final result = cache.read(fragmentName, fragmentAnchor: entityKey);
+    final result = _cache.read(fragmentName, fragmentAnchor: entityKey);
     return result == null
         ? null
         : jsonDecoder != null
@@ -268,7 +314,6 @@ class _OpaqueClient extends ShalomRuntimeClient
         : decoder(shalomJsonValue(result));
   }
 
-  @override
   Future<void> writeFragment<T extends FragmentInterface>({
     required T data,
   }) async => _write(
@@ -278,7 +323,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     anchor: '${data.entity$Type()}:${data.entity$Id()}',
   );
 
-  @override
   Future<BigInt> writeOptimistic({
     required String name,
     required MutationInterface data,
@@ -288,7 +332,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     return id;
   }
 
-  @override
   Future<void> rollbackOptimistic(BigInt writeId) async {
     _live();
     if (!_journal.any((write) => write.optimistic == writeId)) return;
@@ -296,13 +339,13 @@ class _OpaqueClient extends ShalomRuntimeClient
         .where((write) => write.optimistic != writeId)
         .toList();
     void replay(List<_OwnerWrite> writes) {
-      cache.checkpoint(1);
+      _cache.checkpoint(1);
       for (final write in writes) {
         write.apply();
       }
     }
 
-    cache.batch(() {
+    _cache.batch(() {
       try {
         replay(keep);
       } catch (_) {
@@ -314,7 +357,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     if (keep.any((write) => write.optimistic != null)) {
       _journal.addAll(keep);
     } else {
-      cache.checkpoint(2);
+      _cache.checkpoint(2);
     }
   }
 
@@ -325,19 +368,17 @@ class _OpaqueClient extends ShalomRuntimeClient
     if (index == -1) return;
     _journal[index] = _OwnerWrite(null, _journal[index].apply);
     if (!_journal.any((entry) => entry.optimistic != null)) {
-      cache.checkpoint(2);
+      _cache.checkpoint(2);
       _journal.clear();
     }
   }
 
-  @override
   Future<bool> delete(String id) async {
     var deleted = false;
-    _record(() => deleted = cache.delete(id));
+    _record(() => deleted = _cache.delete(id));
     return deleted;
   }
 
-  @override
   Future<bool> evictOperation({
     required String name,
     ShalomJsonValue? variables,
@@ -354,7 +395,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     var evicted = false;
     _record(() {
       for (final vars in sets.values) {
-        if (cache.evict(name, variables: vars)) evicted = true;
+        if (_cache.evict(name, variables: vars)) evicted = true;
       }
     });
     return evicted;
@@ -365,8 +406,8 @@ class _OpaqueClient extends ShalomRuntimeClient
 
   Duration? _retry(RetryDelay retry) => switch (retry) {
     _RetryDelayAfter(:final duration) => duration,
-    _RetryDelayInherit() when config?.defaultRetryDelayMs != null => Duration(
-      milliseconds: config!.defaultRetryDelayMs!.toInt(),
+    _RetryDelayInherit() when _config?.defaultRetryDelayMs != null => Duration(
+      milliseconds: _config!.defaultRetryDelayMs!.toInt(),
     ),
     _ => null,
   };
@@ -388,7 +429,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     LinkExceptionResponse(:final errors) => LinkExceptionResponse(errors),
   };
 
-  @override
   Stream<GraphQLResponse<T>> request<T extends StreamCompat>({
     required String name,
     ShalomJsonValue? variables,
@@ -408,7 +448,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     refetch: autoRefetch,
   );
 
-  @override
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
     required rs_runtime.ObservedRefInput ref,
     required T Function(ShalomJsonValue) decoder,
@@ -421,7 +460,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     cacheFirst: true,
   );
 
-  @override
   Stream<GraphQLResponse<T>>
   rebindFragmentSubscription<T extends StreamCompat>({
     required BigInt subscriptionId,
@@ -513,7 +551,7 @@ class _OpaqueClient extends ShalomRuntimeClient
       }
 
       try {
-        final request = cache.requestFor(name, vars);
+        final request = _cache.requestFor(name, vars);
         final transport = _link.request(request: request).asyncMap<void>((
           event,
         ) async {
@@ -595,7 +633,7 @@ class _OpaqueClient extends ShalomRuntimeClient
           }
           _observers[observer.id] = observer;
           var skipReplay = false;
-          values = cache
+          values = _cache
               .watch(
                 name,
                 observer: observer.id,
@@ -630,9 +668,9 @@ class _OpaqueClient extends ShalomRuntimeClient
                 },
                 onDone: stop,
               );
-          skipReplay = !cacheFirst && cache.observedResult(name, vars) != null;
+          skipReplay = !cacheFirst && _cache.observedResult(name, vars) != null;
           needsNetworkResult =
-              !cacheFirst || cache.observedResult(name, vars) == null;
+              !cacheFirst || _cache.observedResult(name, vars) == null;
           if (anchor == null) {
             observer.refetch = () => unawaited(fetch());
             unawaited(fetch());
@@ -648,7 +686,6 @@ class _OpaqueClient extends ShalomRuntimeClient
     return controller.stream;
   }
 
-  @override
   Future<GraphQLResponse<T>> mutate<T extends MutationInterface>({
     required String name,
     ShalomJsonValue? variables,
@@ -658,7 +695,7 @@ class _OpaqueClient extends ShalomRuntimeClient
     RetryDelay retryDelay = const RetryDelay.disabled(),
   }) async {
     final vars = _requestVars(variables, jsonVariables);
-    final request = cache.requestFor(name, vars);
+    final request = _cache.requestFor(name, vars);
     final generation = _generation;
     final cancel = Completer<void>();
     StreamIterator<GraphQLResponse<GraphQLLinkPayload>>? iterator;
@@ -717,7 +754,7 @@ class _OpaqueClient extends ShalomRuntimeClient
             if (_disposed || generation != _generation) {
               throw StateError('Client closed during mutation');
             }
-            final result = cache.read(name, variables: vars) ?? data;
+            final result = _cache.read(name, variables: vars) ?? data;
             return GraphQLData(
               data: jsonDecoder != null
                   ? jsonDecoder(result)
@@ -752,17 +789,14 @@ class _OpaqueClient extends ShalomRuntimeClient
     }
   }
 
-  @override
-  Future<List<String>> getCacheKeys() async => cache.keys();
-  @override
+  Future<List<String>> getCacheKeys() async => _cache.keys();
   Future<String?> getCacheEntry(String key) async {
-    final value = cache.entry(key);
+    final value = _cache.entry(key);
     return value == null
         ? null
         : const JsonEncoder.withIndent('  ').convert(value);
   }
 
-  @override
   Future<List<rs_runtime.ObserverInfo>> getAllObservers() async => [
     for (final o in _observers.values)
       rs_runtime.ObserverInfo(
@@ -772,17 +806,15 @@ class _OpaqueClient extends ShalomRuntimeClient
         anchor: o.anchor,
         variablesJson: o.variables == null ? null : jsonEncode(o.variables),
         opType: o.anchor == null
-            ? cache.requestFor(o.name, o.variables).opType.name.toLowerCase()
+            ? _cache.requestFor(o.name, o.variables).opType.name.toLowerCase()
             : null,
-        watchedKeys: cache.dependencies(o.name, o.variables, o.anchor),
+        watchedKeys: _cache.dependencies(o.name, o.variables, o.anchor),
       ),
   ];
-  @override
   Future<List<rs_runtime.ObserverInfo>> getKeyObservers(String key) async =>
       (await getAllObservers())
           .where((info) => info.watchedKeys.contains(key))
           .toList();
-  @override
   Future<Map<String, int>> getObserverCounts() async {
     final counts = <String, int>{};
     for (final observer in await getAllObservers()) {
@@ -800,40 +832,38 @@ class _OpaqueClient extends ShalomRuntimeClient
       for (final cancel in _mutations.toList()) cancel(),
     ];
     _journal.clear();
-    cache.dispose();
+    _cache.dispose();
     return Future.wait(pending);
   }
 
   void _register(void Function() register) {
     _live();
-    final previous = cache.stats()['generation'];
+    final previous = _cache.stats()['generation'];
     try {
       register();
     } finally {
-      if (cache.stats()['generation'] != previous) {
+      if (_cache.stats()['generation'] != previous) {
         unawaited(_invalidate());
-        cache = _open();
+        _cache = _open();
       }
     }
   }
 
-  @override
-  void registerOperation({required String document}) =>
-      _register(() => super.registerOperation(document: document));
+  void registerOperation({required String document}) => _register(
+    () => rs_runtime.registerOperation(handle: _handle, document: document),
+  );
 
-  @override
-  void registerFragment({required String document}) =>
-      _register(() => super.registerFragment(document: document));
+  void registerFragment({required String document}) => _register(
+    () => rs_runtime.registerFragment(handle: _handle, document: document),
+  );
 
-  @override
   void reloadSchema({required String schemaSdl}) {
     _live();
-    super.reloadSchema(schemaSdl: schemaSdl);
+    rs_runtime.reloadSchema(handle: _handle, schemaSdl: schemaSdl);
     unawaited(_invalidate());
-    cache = _open();
+    _cache = _open();
   }
 
-  @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;

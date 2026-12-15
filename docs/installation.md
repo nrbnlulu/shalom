@@ -39,14 +39,16 @@ flutter pub add shalom shalom_flutter shalom_annotations
 - `package:shalom_annotations` provides `@Query`, `@Mutation`,
   `@Subscription`, and `@Fragment`, which the codegen scans for.
 
-## Native cache on stock Dart
+## Opaque cache on native and web
 
 After `await ShalomRuntimeClient.initFlutterRustBridge()`, create the client
-normally: `ShalomRuntimeClient.create(schemaSdl: schema, link: link)`. Native
-Dart and Flutter use synchronous isolate-local FFI callbacks for JSON lookups,
-list access, scalar comparisons and constructing results. There is no cache
-flag or patched SDK. Use the matching Shalom native library and generated
-bindings. Web continues to use the WebAssembly bridge.
+normally: `ShalomRuntimeClient.create(schemaSdl: schema, link: link)`. All
+clients use the same Rust normalizer and retain Dart values. On native,
+Dart supplies synchronous FFI callbacks. In browsers, the Wasm module calls
+Dart through JavaScript interop and retains boxed references to Dart leaves;
+command-local IDs are cleared after each call. There is no codec-based cache
+fallback, feature flag or patched SDK. Use matching Dart bindings and native
+or web artifacts.
 
 Rust owns normalized records, entity keys and observer dependencies. Scalar
 values retained from Dart live on their original isolate. Mutable JSON custom

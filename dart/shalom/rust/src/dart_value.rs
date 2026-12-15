@@ -2,7 +2,8 @@
 //! cached field names live only for one non-leaf FFI call. Stored leaves own a
 //! stock persistent handle; none of the JSON accessors require VM exports.
 use anyhow::{Result, anyhow, bail, ensure};
-use dart_sys::{Dart_Handle as Handle, Dart_PersistentHandle};
+pub(super) use dart_sys::Dart_Handle as Handle;
+use dart_sys::Dart_PersistentHandle;
 use serde_json::Value;
 use shalom_runtime::cache::CacheValue;
 use shalom_runtime::json_value::{JsonInput, JsonOutput, ShalomCacheValue};

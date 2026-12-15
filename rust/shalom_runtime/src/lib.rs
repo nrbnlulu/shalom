@@ -15,3 +15,6 @@ pub use runtime::{
     ExecutionPolicy, KeySubscriberInfo, ObservedRef, OptimisticWriteId, RuntimeConfig,
     RuntimeResponse, RuntimeResponseStream, ShalomRuntime, SubscriptionError, SubscriptionId,
 };
+
+mod registry;
+pub use registry::CacheRegistry;

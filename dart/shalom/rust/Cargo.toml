@@ -21,5 +21,9 @@ log = "0.4"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dart-sys = "4.1.5"
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

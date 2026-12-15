@@ -1624,6 +1624,7 @@ dependencies = [
  "anyhow",
  "dart-sys",
  "flutter_rust_bridge",
+ "js-sys",
  "log",
  "serde",
  "serde_json",
@@ -1631,6 +1632,7 @@ dependencies = [
  "shalom_runtime",
  "tokio",
  "tokio-stream",
+ "wasm-bindgen",
 ]
 
 [[package]]

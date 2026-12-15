@@ -235,7 +235,7 @@ ShalomRuntimeClient _makeClient(List<GraphQLResponse<JsonObject>> responses) {
 // ---------------------------------------------------------------------------
 
 void main() {
-  if (const bool.fromEnvironment('dart.library.ffi')) opaqueObserverCases();
+  opaqueObserverCases();
   tearDownAll(RustLib.dispose);
   setUpAll(() async {
     await ShalomRuntimeClient.initFlutterRustBridge(
@@ -247,7 +247,7 @@ void main() {
     final client = _makeClient([]);
     expect(
       client.usesOpaqueCache,
-      const bool.fromEnvironment('dart.library.ffi'),
+      isTrue,
     );
     await client.dispose();
   });
@@ -267,7 +267,7 @@ void main() {
       addTearDown(client.dispose);
       expect(
         client.usesOpaqueCache,
-        const bool.fromEnvironment('dart.library.ffi'),
+        isTrue,
       );
       if (!client.usesOpaqueCache) return;
       client.registerOperation(
@@ -406,14 +406,14 @@ void main() {
       );
       expect(_expectData(await delivered)['users'], hasLength(100));
       final deadline = Stopwatch()..start();
-      while (client.opaqueCacheStats!['liveHandles']! != 0) {
+      while (client.opaqueCacheStats['liveHandles']! != 0) {
         if (deadline.elapsed > const Duration(seconds: 2)) {
           fail('Retained handles leaked after GC');
         }
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     }
-    expect(client.opaqueCacheStats!['peakHandles'], greaterThan(0));
+    expect(client.opaqueCacheStats['peakHandles'], greaterThan(0));
   });
 
   test(
@@ -470,9 +470,9 @@ void main() {
       expect(result['users'].last['name'], 'old 699');
       expect(result['users'], hasLength(700));
       if (client.usesOpaqueCache) {
-        expect(client.opaqueCacheStats!['liveHandles'], greaterThan(0));
+        expect(client.opaqueCacheStats['liveHandles'], greaterThan(0));
         client.reloadSchema(schemaSdl: _schemaSdl);
-        expect(client.opaqueCacheStats!['liveHandles'], 0);
+        expect(client.opaqueCacheStats['liveHandles'], 0);
       }
     },
   );

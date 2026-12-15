@@ -42,3 +42,25 @@ final class _FrozenList extends UnmodifiableListView<Object?> {
 final class _FrozenMap extends UnmodifiableMapView<String, dynamic> {
   _FrozenMap(super.source);
 }
+
+bool equalCacheValues(Object? left, Object? right) {
+  if (identical(left, right)) return true;
+  if (left is List && right is List) {
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (!equalCacheValues(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  if (left is Map && right is Map) {
+    return left.length == right.length &&
+        left.keys.every(
+          (key) =>
+              right.containsKey(key) && equalCacheValues(left[key], right[key]),
+        );
+  }
+  if (left is double && right is double && left == 0 && right == 0) {
+    return left.isNegative == right.isNegative;
+  }
+  return (left is int) == (right is int) && left == right;
+}

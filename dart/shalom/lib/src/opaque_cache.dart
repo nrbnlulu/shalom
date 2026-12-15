@@ -1,17 +1,12 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:ffi';
-
-import 'package:ffi/ffi.dart';
 
 import 'immutable_json.dart';
 import 'rust/api/runtime.dart';
 import 'opaque_cache_api.dart';
-import 'rust/frb_generated.dart';
-import 'shalom_core_base.dart';
 
-part 'dart_value_callbacks.dart';
+import 'shalom_core_base.dart';
 
 String _variablesKey(JsonObject? variables) {
   Object? sorted(Object? value) {
@@ -60,29 +55,21 @@ class _PendingWrite {
   final done = Completer<void>();
 }
 
-typedef _Reply = Handle Function(Pointer<Uint8>, UintPtr);
-typedef _Call = Handle Function(
-  Pointer<Void>,
-  Pointer<Uint8>,
-  UintPtr,
-  Handle,
-  Pointer<NativeFunction<_Reply>>,
-);
-Object? _decodeReply(Pointer<Uint8> bytes, int length) =>
-    jsonDecode(utf8.decode(bytes.asTypedList(length)));
+abstract interface class CacheBridge {
+  Object? call(String command, String op, JsonObject? data);
+  void dispose();
+}
 
 class OpaqueCacheLibrary {
-  final DynamicLibrary library;
-  OpaqueCacheLibrary._(this.library);
-  static OpaqueCacheLibrary fromLibrary(DynamicLibrary lib) =>
-      OpaqueCacheLibrary._(lib);
+  final CacheBridge Function(RuntimeHandle, Duration) _open;
+  OpaqueCacheLibrary(this._open);
   OpaqueCacheApi openCache(
     RuntimeHandle runtime, {
     Duration retentionGrace = Duration.zero,
-  }) => _OpaqueCache._(library, runtime, retentionGrace);
+  }) => _OpaqueCache(_open(runtime, retentionGrace));
 }
 
-final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
+final class _OpaqueCache implements OpaqueCacheApi {
   final _byKey = <(String, String, String?), _Projection>{};
   final _byId = <int, _Projection>{};
   bool _batch = false, _closed = false, _busy = false;
@@ -91,53 +78,8 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
   // Even an unobserved change invalidates reuse; a staged window does not.
   int _revision = 0;
   _PendingWrite? _pending;
-  final Object? Function(
-    Pointer<Void>,
-    Pointer<Uint8>,
-    int,
-    Object?,
-    Pointer<NativeFunction<_Reply>>,
-  )
-  _call;
-  final void Function(Pointer<Void>) _close;
-  final Pointer<Void> _cache;
-  static final _finalizer =
-      Finalizer<(Pointer<Void>, void Function(Pointer<Void>))>(
-        (s) => s.$2(s.$1),
-      );
-  _OpaqueCache._(DynamicLibrary lib, RuntimeHandle runtime, Duration grace)
-    : _call = lib
-          .lookupFunction<
-            _Call,
-            Object? Function(
-              Pointer<Void>,
-              Pointer<Uint8>,
-              int,
-              Object?,
-              Pointer<NativeFunction<_Reply>>,
-            )
-          >('shalom_callback_call'),
-      _close = lib
-          .lookupFunction<
-            Void Function(Pointer<Void>),
-            void Function(Pointer<Void>)
-          >('shalom_opaque_close'),
-      _cache = using((arena) {
-        final open = lib
-            .lookupFunction<
-              Pointer<Void> Function(UintPtr, Uint64, Pointer<_Callbacks>),
-              Pointer<Void> Function(int, int, Pointer<_Callbacks>)
-            >('shalom_callback_open');
-        return open(
-          // ignore: invalid_use_of_internal_member
-          (runtime as RuntimeHandleImpl).frbInternalCstEncode(move: false),
-          grace.inMilliseconds,
-          _Callbacks.create(arena),
-        );
-      }) {
-    _finalizer.attach(this, (_cache, _close), detach: this);
-  }
-
+  final CacheBridge _bridge;
+  _OpaqueCache(this._bridge);
   Object? _command(
     String op, {
     String? name,
@@ -149,62 +91,21 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     bool? last,
     JsonObject? data,
   }) {
-    final bytes = utf8.encode(
-      jsonEncode({
-        'op': op,
-        'name': ?name,
-        'vars': ?vars,
-        'anchor': ?anchor,
-        'watch': ?watch,
-        'start': ?start,
-        'end': ?end,
-        'last': ?last,
-      }),
-    );
-    return using((arena) {
-      final p = arena<Uint8>(bytes.length);
-      p.asTypedList(bytes.length).setAll(0, bytes);
-      final raw = _call(
-        _cache,
-        p,
-        bytes.length,
-        data,
-        Pointer.fromFunction<_Reply>(_decodeReply),
-      );
-      if ((op == 'read' || op == 'partial' || op == 'entry') &&
-          (raw == null || raw is JsonObject)) {
-        return raw;
-      }
-      final result = raw as List;
-      if (result.first != true) throw FormatException(result.last as String);
-      return result.last;
+    final text = jsonEncode({
+      'op': op,
+      'name': ?name,
+      'vars': ?vars,
+      'anchor': ?anchor,
+      'watch': ?watch,
+      'start': ?start,
+      'end': ?end,
+      'last': ?last,
     });
+    return _bridge.call(text, op, data);
   }
 
   Object? _project(Object? node, {required bool freeze}) =>
       freeze ? snapshotJson(node) : _mutableCopy(node);
-
-  static bool _equalValues(Object? left, Object? right) {
-    if (identical(left, right)) return true;
-    if (left is List && right is List) {
-      if (left.length != right.length) return false;
-      for (var i = 0; i < left.length; i++) {
-        if (!_equalValues(left[i], right[i])) return false;
-      }
-      return true;
-    }
-    if (left is Map && right is Map) {
-      return left.length == right.length &&
-          left.keys.every(
-            (key) =>
-                right.containsKey(key) && _equalValues(left[key], right[key]),
-          );
-    }
-    if (left is double && right is double && left == 0 && right == 0) {
-      return left.isNegative == right.isNegative;
-    }
-    return (left is int) == (right is int) && left == right;
-  }
 
   @override
   JsonObject? read(
@@ -315,7 +216,9 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
         group.hasEmitted &&
         group.anchor != null &&
         _command('hasAnchor', name: group.anchor) == false;
-    if (!deleted && compare && _equalValues(snapshot, group.current)) return;
+    if (!deleted && compare && equalCacheValues(snapshot, group.current)) {
+      return;
+    }
     group.current = snapshot;
     if (deleted) {
       _byId.remove(group.id);
@@ -712,7 +615,6 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     }
     _byKey.clear();
     _byId.clear();
-    _finalizer.detach(this);
-    _close(_cache);
+    _bridge.dispose();
   }
 }

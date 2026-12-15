@@ -1,4 +1,4 @@
-part of 'opaque_cache.dart';
+part of 'opaque_cache_io.dart';
 
 // Layout matches dart_value::Callbacks. Rust copies the table when opening
 // the cache; trampolines belong to this isolate, never to a worker thread.
@@ -43,7 +43,7 @@ final class _Callbacks extends Struct {
       ..key = Pointer.fromFunction<_Bytes>(_key)
       ..metadata = Pointer.fromFunction<_Metadata>(_metadata, -1)
       ..freeze = Pointer.fromFunction<_Freeze>(_freeze)
-      ..equal = Pointer.fromFunction<_Equal>(_OpaqueCache._equalValues, false)
+      ..equal = Pointer.fromFunction<_Equal>(equalCacheValues, false)
       ..literal = Pointer.fromFunction<_Bytes>(_literal)
       ..list = Pointer.fromFunction<_List>(_list)
       ..set = Pointer.fromFunction<_Set>(_set)

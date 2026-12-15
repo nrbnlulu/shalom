@@ -5,9 +5,8 @@ import 'dart:io';
 import 'package:ferry_cache/ferry_cache.dart';
 import 'package:ferry_exec/ferry_exec.dart';
 import 'package:gql/language.dart';
-import 'package:gql_exec/gql_exec.dart';
+import 'package:gql_exec/gql_exec.dart' hide Request;
 import 'package:shalom/shalom.dart';
-import 'package:shalom/src/rust/api/runtime.dart' as runtime;
 
 // Shalom vs Ferry normalized cache benchmark.
 //
@@ -73,8 +72,7 @@ double medianMs(List<double> values) {
   return sorted[sorted.length ~/ 2];
 }
 
-double median(List<int> micros) =>
-    medianMs([for (final m in micros) m / 1000]);
+double median(List<int> micros) => medianMs([for (final m in micros) m / 1000]);
 
 void record(String name, double value, {String unit = 'ms'}) {
   print('${name.padRight(58)} ${value.toStringAsFixed(2).padLeft(10)} $unit');
@@ -106,35 +104,42 @@ JsonOperationRequest ferryRequest() => JsonOperationRequest(
 
 // ---------------------------------------------------------------- Shalom
 
-runtime.RuntimeHandle shalomRuntime() {
-  final handle = runtime.initRuntime(schemaSdl: schema);
-  runtime.registerOperation(handle: handle, document: query);
-  // Requests are never answered: only cache writes are measured.
-  runtime.listenRequests(handle: handle).listen((_) {});
-  return handle;
+class _Link extends GraphQLLink {
+  @override
+  Stream<GraphQLResponse<GraphQLLinkPayload>> request({
+    required Request request,
+    HeadersType? headers,
+  }) => const Stream.empty();
 }
 
-/// Like a mounted `@Query` widget: unobserved data is garbage collected by the
-/// runtime's background sweep, so a realistic cache always has an observer.
-Future<runtime.RuntimeHandle> observedShalomRuntime() async {
-  final handle = shalomRuntime();
-  final id = await runtime.request(
-    handle: handle,
-    name: 'Items',
-    executionPolicy: runtime.ExecutionPolicyInput.cacheFirst,
-    retryDelay: const runtime.RetryDelayInput.disabled(),
-  );
-  runtime.listenSubscription(handle: handle, subscriptionId: id).listen((_) {});
-  return handle;
+class _Items implements StreamCompat {
+  _Items(this.data);
+  final JsonObject data;
 }
 
-Future<void> shalomWrite(runtime.RuntimeHandle h, ShalomJsonValue data) =>
-    runtime.writeOperation(handle: h, name: 'Items', data: data);
+Stream<GraphQLResponse<_Items>> watch(ShalomRuntimeClient c) => c.request(
+  name: 'Items',
+  executionPolicy: ExecutionPolicyInput.cacheFirst,
+  decoder: (v) => _Items(v.toJsonValue() as JsonObject),
+  jsonDecoder: _Items.new,
+  retryDelay: const RetryDelay.disabled(),
+);
+ShalomRuntimeClient shalomRuntime() =>
+    ShalomRuntimeClient.create(schemaSdl: schema, link: _Link())
+      ..registerOperation(document: query);
+Future<ShalomRuntimeClient> observedShalomRuntime() async {
+  final client = shalomRuntime();
+  watch(client).listen((_) {});
+  return client;
+}
+
+Future<void> shalomWrite(ShalomRuntimeClient client, JsonObject data) =>
+    client.writeJsonOperation(name: 'Items', data: data);
 
 Future<void> sizeBenchmarks() async {
   for (final count in sizes) {
     final data = payload(count, 'Item');
-    final shalomData = shalomJsonValue(data);
+
     final label = '$count items';
     warmup = count >= 10000 ? 1 : 3;
     iterations = count >= 10000 ? 3 : 11;
@@ -167,28 +172,25 @@ Future<void> sizeBenchmarks() async {
     var handle = await observedShalomRuntime();
     record(
       'shalom  / write, empty cache, $label',
-      await measure(
-        () async {
-          handle.dispose();
-          handle = await observedShalomRuntime();
-        },
-        () => shalomWrite(handle, shalomData),
-      ),
+      await measure(() async {
+        await handle.dispose();
+        handle = await observedShalomRuntime();
+      }, () => shalomWrite(handle, data)),
     );
     record(
       'shalom  / write, identical data, $label',
-      await measure(() async {}, () => shalomWrite(handle, shalomData)),
+      await measure(() async {}, () => shalomWrite(handle, data)),
     );
     record(
       'shalom  / read, full cache, $label',
       await measure(() async {}, () async {
-        final r = await runtime.readOperation(handle: handle, name: 'Items');
-        if (r!.field('items')!.listValue.length != count) {
+        final r = await handle.readJsonOperation(name: 'Items');
+        if ((r!['items'] as List).length != count) {
           throw StateError('x');
         }
       }),
     );
-    handle.dispose();
+    await handle.dispose();
     cache.store.clear();
   }
 }
@@ -236,8 +238,6 @@ class Watchers {
 Future<void> subscriberBenchmarks() async {
   final data = payload(subscriberItems, 'Item');
   final changed = payload(subscriberItems, 'Updated');
-  final shalomChanged = shalomJsonValue(changed);
-  final shalomData = shalomJsonValue(data);
 
   for (final n in subscriberCounts) {
     final label = '$n watchers, $subscriberItems-item query';
@@ -269,10 +269,8 @@ Future<void> subscriberBenchmarks() async {
         samples.add(
           await watchers.until(
             title,
-            () async => cache.writeQuery(
-              ferryRequest(),
-              i.isEven ? changed : data,
-            ),
+            () async =>
+                cache.writeQuery(ferryRequest(), i.isEven ? changed : data),
           ),
         );
       }
@@ -290,38 +288,22 @@ Future<void> subscriberBenchmarks() async {
     // Shalom
     {
       final handle = shalomRuntime();
-      await shalomWrite(handle, shalomData);
+      await shalomWrite(handle, data);
       final watchers = Watchers(n, () => 'shalom $label');
-      final ids = <BigInt>[];
       final subs = <StreamSubscription>[];
       final rssBefore = ProcessInfo.currentRss;
       record(
         'shalom  / subscribe to full cache, $label',
         await watchers.until('Item 0', () async {
           for (var i = 0; i < n; i++) {
-            final id = await runtime.request(
-              handle: handle,
-              name: 'Items',
-              executionPolicy: runtime.ExecutionPolicyInput.cacheFirst,
-              retryDelay: const runtime.RetryDelayInput.disabled(),
-            );
-            ids.add(id);
             subs.add(
-              runtime
-                  .listenSubscription(handle: handle, subscriptionId: id)
-                  .listen((e) {
-                    if (e is runtime.SubscriptionEvent_Data) {
-                      watchers.onTitle(
-                        i,
-                        e.data
-                            .field('items')!
-                            .listValue
-                            .first
-                            .field('title')!
-                            .stringValue,
-                      );
-                    }
-                  }),
+              watch(handle).listen((event) {
+                if (event is GraphQLData<_Items>)
+                  watchers.onTitle(
+                    i,
+                    event.data.data['items'][0]['title'] as String,
+                  );
+              }),
             );
           }
         }),
@@ -335,7 +317,7 @@ Future<void> subscriberBenchmarks() async {
         samples.add(
           await watchers.until(
             title,
-            () => shalomWrite(handle, i.isEven ? shalomChanged : shalomData),
+            () => shalomWrite(handle, i.isEven ? changed : data),
           ),
         );
       }
@@ -345,13 +327,10 @@ Future<void> subscriberBenchmarks() async {
         (ProcessInfo.currentRss - rssBefore) / (1 << 20),
         unit: 'MiB',
       );
-      for (final id in ids) {
-        await runtime.unsubscribe(handle: handle, subscriptionId: id);
-      }
       for (final s in subs) {
         await s.cancel();
       }
-      handle.dispose();
+      await handle.dispose();
     }
   }
 }
@@ -361,9 +340,8 @@ Future<void> main(List<String> args) async {
   final out = args.length > 1 ? args[1] : 'results.json';
   if (Platform.environment['BENCH_SKIP_SIZES'] == null) await sizeBenchmarks();
   await subscriberBenchmarks();
-  File(out).writeAsStringSync(
-    const JsonEncoder.withIndent('  ').convert(results),
-  );
+  File(out)
+      .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(results));
   print('wrote $out');
   exit(0);
 }

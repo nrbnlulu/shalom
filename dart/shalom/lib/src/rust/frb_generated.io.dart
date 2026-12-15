@@ -86,9 +86,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Map<String, int> dco_decode_Map_String_u_32_None(dynamic raw);
-
-  @protected
   BufferedGraphQlResponse
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBufferedGraphQlResponse(
     dynamic raw,
@@ -107,38 +104,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<RequestEnvelopeInput>
-  dco_decode_StreamSink_request_envelope_input_Sse(dynamic raw);
-
-  @protected
-  RustStreamSink<SubscriptionEvent>
-  dco_decode_StreamSink_subscription_event_Sse(dynamic raw);
-
-  @protected
-  RustStreamSink<TransportEventInput>
-  dco_decode_StreamSink_transport_event_input_Sse(dynamic raw);
-
-  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
-
-  @protected
-  GraphQlResponseInput dco_decode_box_autoadd_graph_ql_response_input(
-    dynamic raw,
-  );
-
-  @protected
-  ObservedRefInput dco_decode_box_autoadd_observed_ref_input(dynamic raw);
-
-  @protected
-  RequestEnvelopeInput dco_decode_box_autoadd_request_envelope_input(
-    dynamic raw,
-  );
-
-  @protected
-  RetryDelayInput dco_decode_box_autoadd_retry_delay_input(dynamic raw);
 
   @protected
   RuntimeConfigInput dco_decode_box_autoadd_runtime_config_input(dynamic raw);
@@ -168,17 +137,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
-  List<ObserverInfo> dco_decode_list_observer_info(dynamic raw);
-
-  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<(String, ShalomJsonValue)>
   dco_decode_list_record_string_shalom_json_value(dynamic raw);
-
-  @protected
-  List<(String, int)> dco_decode_list_record_string_u_32(dynamic raw);
 
   @protected
   List<ShalomJsonValue> dco_decode_list_shalom_json_value(dynamic raw);
@@ -218,31 +181,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  (String, int) dco_decode_record_string_u_32(dynamic raw);
-
-  @protected
-  RequestEnvelopeInput dco_decode_request_envelope_input(dynamic raw);
-
-  @protected
-  RetryDelayInput dco_decode_retry_delay_input(dynamic raw);
-
-  @protected
   RuntimeConfigInput dco_decode_runtime_config_input(dynamic raw);
 
   @protected
   ShalomJsonValue dco_decode_shalom_json_value(dynamic raw);
 
   @protected
-  SubscriptionEvent dco_decode_subscription_event(dynamic raw);
-
-  @protected
-  TransportEventInput dco_decode_transport_event_input(dynamic raw);
-
-  @protected
   int dco_decode_u_16(dynamic raw);
-
-  @protected
-  int dco_decode_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_u_64(dynamic raw);
@@ -310,11 +255,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Map<String, int> sse_decode_Map_String_u_32_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   BufferedGraphQlResponse
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBufferedGraphQlResponse(
     SseDeserializer deserializer,
@@ -333,44 +273,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<RequestEnvelopeInput>
-  sse_decode_StreamSink_request_envelope_input_Sse(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RustStreamSink<SubscriptionEvent>
-  sse_decode_StreamSink_subscription_event_Sse(SseDeserializer deserializer);
-
-  @protected
-  RustStreamSink<TransportEventInput>
-  sse_decode_StreamSink_transport_event_input_Sse(SseDeserializer deserializer);
-
-  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
-
-  @protected
-  GraphQlResponseInput sse_decode_box_autoadd_graph_ql_response_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  ObservedRefInput sse_decode_box_autoadd_observed_ref_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RequestEnvelopeInput sse_decode_box_autoadd_request_envelope_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RetryDelayInput sse_decode_box_autoadd_retry_delay_input(
-    SseDeserializer deserializer,
-  );
 
   @protected
   RuntimeConfigInput sse_decode_box_autoadd_runtime_config_input(
@@ -408,21 +314,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
-  List<ObserverInfo> sse_decode_list_observer_info(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<(String, ShalomJsonValue)>
   sse_decode_list_record_string_shalom_json_value(SseDeserializer deserializer);
-
-  @protected
-  List<(String, int)> sse_decode_list_record_string_u_32(
-    SseDeserializer deserializer,
-  );
 
   @protected
   List<ShalomJsonValue> sse_decode_list_shalom_json_value(
@@ -468,17 +364,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  (String, int) sse_decode_record_string_u_32(SseDeserializer deserializer);
-
-  @protected
-  RequestEnvelopeInput sse_decode_request_envelope_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RetryDelayInput sse_decode_retry_delay_input(SseDeserializer deserializer);
-
-  @protected
   RuntimeConfigInput sse_decode_runtime_config_input(
     SseDeserializer deserializer,
   );
@@ -487,18 +372,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ShalomJsonValue sse_decode_shalom_json_value(SseDeserializer deserializer);
 
   @protected
-  SubscriptionEvent sse_decode_subscription_event(SseDeserializer deserializer);
-
-  @protected
-  TransportEventInput sse_decode_transport_event_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   int sse_decode_u_16(SseDeserializer deserializer);
-
-  @protected
-  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_u_64(SseDeserializer deserializer);
@@ -577,12 +451,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_Map_String_u_32_None(
-    Map<String, int> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBufferedGraphQlResponse(
     BufferedGraphQlResponse self,
@@ -604,52 +472,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_request_envelope_input_Sse(
-    RustStreamSink<RequestEnvelopeInput> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_StreamSink_subscription_event_Sse(
-    RustStreamSink<SubscriptionEvent> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_StreamSink_transport_event_input_Sse(
-    RustStreamSink<TransportEventInput> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_box_autoadd_graph_ql_response_input(
-    GraphQlResponseInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_observed_ref_input(
-    ObservedRefInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_request_envelope_input(
-    RequestEnvelopeInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_retry_delay_input(
-    RetryDelayInput self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_box_autoadd_runtime_config_input(
@@ -691,12 +517,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_observer_info(
-    List<ObserverInfo> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -705,12 +525,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_shalom_json_value(
     List<(String, ShalomJsonValue)> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_record_string_u_32(
-    List<(String, int)> self,
     SseSerializer serializer,
   );
 
@@ -769,24 +583,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_record_string_u_32(
-    (String, int) self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_request_envelope_input(
-    RequestEnvelopeInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_retry_delay_input(
-    RetryDelayInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_runtime_config_input(
     RuntimeConfigInput self,
     SseSerializer serializer,
@@ -799,22 +595,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_subscription_event(
-    SubscriptionEvent self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_transport_event_input(
-    TransportEventInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_u_16(int self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_64(BigInt self, SseSerializer serializer);

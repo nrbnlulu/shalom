@@ -1,26 +1,33 @@
 # Benchmarks
 
-## Stock Dart: callbacks versus opaque batches
+## Opaque-only callbacks versus #184
 
-The parent PR (#184, `83aa632`) uses opaque batches. This comparison branch
-uses direct JSON callbacks by default. Both runs use the regular client and
-same query: one title changes in a complete response containing items, tags
-and shared owners, and all ten watchers must receive the new revision.
+After removing the FRB codec cache, this branch uses FFI on native and
+Dart–JS/Wasm interop in browsers. The parent (#184, `83aa632`) uses opaque
+batches on native with `--batch` and the old FRB/serde cache on web. No
+50 ms batching or dataloader was enabled on either revision.
 
-| Items | #184 batches: delivery | Callbacks: delivery | #184 batches: isolate gap p95 | Callbacks: isolate gap p95 |
-|---:|---:|---:|---:|---:|
-| 1,000 | 10.84 ms | 11.64 ms | 6.71 ms | 6.74 ms |
-| 10,000 | 187.81 ms | 177.74 ms | 104.34 ms | 91.55 ms |
+| Median write to last of ten watchers | Items | #184 | Opaque-only |
+|---|---:|---:|---:|
+| Native AOT | 1,000 | 11.15 ms | 11.51 ms |
+| Native AOT | 10,000 | 192.47 ms | 173.96 ms |
+| Chromium (dart2js + Rust Wasm) | 1,000 | 158.40 ms | 50.00 ms |
+| Chromium (dart2js + Rust Wasm) | 10,000 | 2,030.45 ms | 491.55 ms |
 
-Linux x64 / Intel Core Ultra 7 255HX, CPUs 0–7, stock Dart
-3.15.0-118.1.beta AOT, release Rust. Four fresh processes per arm and size,
-alternating backend order, three warm-ups and ten measured updates. Reported
-values are medians of the four process medians (or process p95s for the
-1 ms timer probe). Results measure cache delivery, not physical frame times
-or app-level input latency. The T5HOB burst results on #184 are for the
-parent implementation; this callback revision has not been through that replay.
+Both checkouts built from source with the same stock Dart 3.15.0-118.1.beta,
+release Rust, Linux x64 / Core Ultra 7 255HX, CPUs 0–7. Four fresh processes
+per arm, alternating order. Each write changes the first title in a full
+nested response; every watcher must receive that revision exactly once.
+Native: three warm-ups and ten measured updates per size. Chromium 159:
+three warm-ups and five measured updates per size, same browser benchmark
+source copied into both checkouts. Values are medians of process medians;
+compare within a platform, not across the two different compilers/harnesses.
+At 10,000 items, native p95 longest timer gap was 107.96 ms on #184 and
+94.76 ms here (median of four run-level p95s). No browser timer probe was
+included. These are cache-delivery times, not UI frame times or app input latency.
+The T5HOB burst replay has not been run on this revision.
 
-Reproduce in each checkout on Linux:
+From the repository root, build and run the native benchmark:
 
 ```bash
 cargo build --locked --release -j 2 -p shalom_ffi
@@ -31,6 +38,12 @@ dart compile aot-snapshot benchmark/opaque_batch.dart -o /tmp/cache.aot
 BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=10 \
   dartaotruntime /tmp/cache.aot "$lib"  # append --batch on #184 only
 ```
+
+For the browser benchmark, build the matching Wasm module with
+`task build:web OUTPUT=dart/shalom/benchmark/pkg`, then run
+`dart test -p chrome benchmark/browser_delivery.dart` from `dart/shalom`.
+The [raw samples](../benchmarks/codspeed/opaque_only_comparison.jsonl) include
+backend selection, per-update delivery times and native timer gaps.
 
 ## Dart client CI measurements
 

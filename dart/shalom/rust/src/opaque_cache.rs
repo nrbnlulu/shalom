@@ -10,7 +10,7 @@ use flutter_rust_bridge::for_generated::{Lockable, RustAutoOpaqueInner};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use shalom_runtime::{
-    ShalomRuntime,
+    CacheRegistry,
     cache::NormalizedCache,
     gc::{SubscriptionTracker, collect_garbage},
     json_value::JsonOutput,
@@ -18,15 +18,14 @@ use shalom_runtime::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
-    slice,
     time::Duration,
 };
 flutter_rust_bridge::frb_generated_rust_opaque_dart2rust!();
 
+use crate::dart_value::Handle;
 use crate::dart_value::{Callbacks, Counts, Scalar, Scope};
-use dart_sys::Dart_Handle as Handle;
+#[cfg(not(target_family = "wasm"))]
 type Reply = extern "C" fn(*const u8, usize) -> Handle;
 type Cache = NormalizedCache<Scalar>;
 struct Stage {
@@ -34,7 +33,7 @@ struct Stage {
     changed: HashSet<String>,
 }
 struct Owner {
-    runtime: ShalomRuntime,
+    runtime: CacheRegistry,
     cache: Cache,
     plans: SelectionPlans,
     deps: HashMap<i64, HashSet<String>>,
@@ -234,14 +233,9 @@ impl Owner {
         })
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn shalom_callback_open(
-    runtime: usize,
-    grace: u64,
-    callbacks: *const Callbacks,
-) -> *mut Owner {
+fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
     let handle = decode_rust_opaque_moi::<RustAutoOpaqueInner<RuntimeHandle>>(runtime);
-    Box::into_raw(Box::new(Owner {
+    Owner {
         runtime: handle.lockable_decode_sync_ref().runtime.clone(),
         cache: Default::default(),
         deps: Default::default(),
@@ -249,15 +243,53 @@ extern "C" fn shalom_callback_open(
         plans: Default::default(),
         tracker: SubscriptionTracker::new(Duration::from_millis(grace)),
         counts: Rc::default(),
-        callbacks: unsafe { *callbacks },
+        callbacks,
         stage: None,
         checkpoint: None,
-    }))
+    }
 }
+#[cfg(not(target_family = "wasm"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn shalom_callback_open(
+    runtime: usize,
+    grace: u64,
+    callbacks: *const Callbacks,
+) -> *mut Owner {
+    Box::into_raw(Box::new(open(runtime, grace, unsafe { *callbacks })))
+}
+#[cfg(not(target_family = "wasm"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shalom_opaque_close(owner: *mut Owner) {
     drop(unsafe { Box::from_raw(owner) });
 }
+enum Response {
+    Host(Handle),
+    Control(Value),
+}
+fn command(owner: &mut Owner, c: Command, data: Handle) -> Result<Response> {
+    match c.op.as_str() {
+        "read" | "partial" => owner.read(c, data).map(Response::Host),
+        "entry" => {
+            let scope = Scope::new(&owner.callbacks, &owner.counts);
+            let value = match owner.cache.get(&c.name) {
+                Some(m) => (&scope).object(
+                    m.iter()
+                        .map(|(k, v)| Ok((k.clone(), scope.inspect(v)?)))
+                        .collect::<Result<_>>()?,
+                ),
+                None => Ok(data),
+            }?;
+            Ok(Response::Host(value))
+        }
+        _ => Ok(Response::Control(owner.run(c, data)?)),
+    }
+}
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    slice,
+};
+#[cfg(not(target_family = "wasm"))]
 // The data handle is valid for this synchronous call only. Staged writes
 // re-borrow the immutable Dart snapshot for each window.
 #[unsafe(no_mangle)]
@@ -271,21 +303,10 @@ unsafe extern "C" fn shalom_callback_call(
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Handle> {
         let c: Command = serde_json::from_slice(unsafe { slice::from_raw_parts(text, len) })?;
         let owner = unsafe { &mut *owner };
-        match c.op.as_str() {
-            "read" | "partial" => owner.read(c, data),
-            "entry" => {
-                let scope = Scope::new(&owner.callbacks, &owner.counts);
-                match owner.cache.get(&c.name) {
-                    Some(m) => (&scope).object(
-                        m.iter()
-                            .map(|(k, v)| Ok((k.clone(), scope.inspect(v)?)))
-                            .collect::<Result<_>>()?,
-                    ),
-                    None => Ok(data),
-                }
-            }
-            _ => {
-                let bytes = serde_json::to_vec(&(true, owner.run(c, data)?))?;
+        match command(owner, c, data)? {
+            Response::Host(value) => Ok(value),
+            Response::Control(value) => {
+                let bytes = serde_json::to_vec(&(true, value))?;
                 Ok(reply(bytes.as_ptr(), bytes.len()))
             }
         }
@@ -297,4 +318,31 @@ unsafe extern "C" fn shalom_callback_call(
     };
     let bytes = serde_json::to_vec(&(false, error)).unwrap();
     reply(bytes.as_ptr(), bytes.len())
+}
+
+#[cfg(target_family = "wasm")]
+mod browser {
+    use super::*;
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    pub struct WebOpaqueCache {
+        owner: Owner,
+    }
+    #[wasm_bindgen]
+    impl WebOpaqueCache {
+        #[wasm_bindgen(constructor)]
+        pub fn new(runtime: usize, grace: f64, host: js_sys::Function) -> Self {
+            Self {
+                owner: open(runtime, grace as u64, host),
+            }
+        }
+        pub fn command(&mut self, text: &str, data: u32) -> Result<JsValue, JsError> {
+            match super::command(&mut self.owner, serde_json::from_str(text)?, data)
+                .map_err(|e| JsError::new(&e.to_string()))?
+            {
+                Response::Host(slot) => Ok(slot.into()),
+                Response::Control(value) => Ok(serde_json::to_string(&value)?.into()),
+            }
+        }
+    }
 }

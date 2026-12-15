@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:shalom/shalom.dart';
-import 'package:shalom/src/rust/api/runtime.dart' as runtime;
+
+import 'subscribers.dart' show IdleBenchLink;
+
 import 'package:shalom/src/rust/api/ws.dart' as ws;
 
 // Run against a release native library, preferably as a compiled Dart executable.
@@ -9,7 +11,8 @@ import 'package:shalom/src/rust/api/ws.dart' as ws;
 Future<void> main(List<String> args) async {
   await ShalomRuntimeClient.initFlutterRustBridge(nativeLibPath: args.single);
   for (final count in [1000, 4000, 10000]) {
-    final handle = runtime.initRuntime(
+    final handle = ShalomRuntimeClient.create(
+      link: IdleBenchLink(),
       schemaSdl: '''
         type Query { items: [Item!]! }
         type Item {
@@ -19,15 +22,14 @@ Future<void> main(List<String> args) async {
         type Owner { id: ID!, name: String! }
       ''',
     );
-    runtime.registerOperation(
-      handle: handle,
+    handle.registerOperation(
       document: '''
         query Items {
           items { id title description status timestamp tags owner { id name } }
         }
       ''',
     );
-    final value = shalomJsonValue({
+    final value = <String, dynamic>{
       'items': List.generate(
         count,
         (i) => {
@@ -41,28 +43,24 @@ Future<void> main(List<String> args) async {
           'owner': {'id': 'owner-${i % 100}', 'name': 'Owner ${i % 100}'},
         },
       ),
-    });
+    };
     final writes = <int>[];
-    final encodes = <int>[];
+    final beforeYield = <int>[];
     final reads = <int>[];
     for (var iteration = 0; iteration < 8; iteration++) {
       final watch = Stopwatch()..start();
-      final pending = runtime.writeOperation(
-        handle: handle,
-        name: 'Items',
-        data: value,
-      );
-      final encodeMicros = watch.elapsedMicroseconds;
+      final pending = handle.writeJsonOperation(name: 'Items', data: value);
+      final beforeYieldMicros = watch.elapsedMicroseconds;
       await pending;
       final writeMicros = watch.elapsedMicroseconds;
       watch.reset();
-      final result = await runtime.readOperation(handle: handle, name: 'Items');
+      final result = await handle.readJsonOperation(name: 'Items');
       final readMicros = watch.elapsedMicroseconds;
-      if (result!.field('items')!.listValue.length != count) {
+      if ((result!['items'] as List).length != count) {
         throw StateError('Incomplete result');
       }
       if (iteration >= 3) {
-        encodes.add(encodeMicros);
+        beforeYield.add(beforeYieldMicros);
         writes.add(writeMicros);
         reads.add(readMicros);
       }
@@ -73,7 +71,7 @@ Future<void> main(List<String> args) async {
     }
 
     print(
-      '$count items: encode=${median(encodes)} ms, '
+      '$count items: before-yield=${median(beforeYield)} ms, '
       'write=${median(writes)} ms, read=${median(reads)} ms',
     );
     final socket = ws.createWsSansIo();
@@ -86,10 +84,9 @@ Future<void> main(List<String> args) async {
     final frame = jsonEncode({
       'id': 'bench',
       'type': 'next',
-      'payload': {'data': value.toJsonValue()},
+      'payload': {'data': value},
     });
-    // No pending runtime request: the payload is dropped after handoff. This
-    // measures protocol parsing and bridge transfer, excluding normalization.
+    // Measure explicit materialization in the low-level protocol API only.
     final handoffs = <int>[];
     final synchronous = <int>[];
     for (var iteration = 0; iteration < 8; iteration++) {
@@ -97,24 +94,20 @@ Future<void> main(List<String> args) async {
       final event =
           ws.wsOnMessage(sansio: socket, raw: frame).single
               as ws.WsLinkEvent_OperationResponse;
-      final pending = runtime.pushBufferedResponse(
-        handle: handle,
-        requestId: BigInt.zero,
-        response: event.response,
-      );
+      event.response.materialize();
+      event.response.dispose();
       final syncMicros = watch.elapsedMicroseconds;
-      await pending;
       if (iteration >= 3) {
         handoffs.add(watch.elapsedMicroseconds);
         synchronous.add(syncMicros);
       }
     }
     print(
-      '  WS buffered: handoff=${median(handoffs)} ms, '
+      '  WS protocol: materialize=${median(handoffs)} ms, '
       'synchronous=${median(synchronous)} ms',
     );
     socket.dispose();
-    handle.dispose();
+    await handle.dispose();
   }
   RustLib.dispose();
 }
