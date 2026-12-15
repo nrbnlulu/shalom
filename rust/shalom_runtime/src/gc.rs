@@ -6,7 +6,7 @@ use std::time::Instant;
 use web_time::Instant;
 
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
-use crate::json_value::CacheScalar;
+use crate::json_value::ShalomCacheValue;
 
 #[derive(Debug)]
 pub struct SubscriptionTracker {
@@ -70,7 +70,7 @@ impl SubscriptionTracker {
     }
 }
 
-pub fn collect_garbage<S: CacheScalar>(
+pub fn collect_garbage<S: ShalomCacheValue>(
     cache: &mut NormalizedCache<S>,
     active_keys: &HashSet<String>,
 ) -> Vec<String> {
@@ -133,7 +133,7 @@ pub fn collect_garbage<S: CacheScalar>(
 /// that no active subscription still references before computing
 /// reachability, so unsubscribed root fields (and entities only reachable
 /// through them) become eligible for eviction.
-fn prune_stale_root_fields<S: CacheScalar>(
+fn prune_stale_root_fields<S: ShalomCacheValue>(
     cache: &mut NormalizedCache<S>,
     root: &str,
     active_keys: &HashSet<String>,

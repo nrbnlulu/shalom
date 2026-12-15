@@ -12,7 +12,7 @@ use shalom_core::{
 };
 
 use crate::cache::{CacheKey, CacheLocator, CacheRecord, CacheValue, NormalizedCache};
-use crate::json_value::{CacheScalar, JsonInput};
+use crate::json_value::{JsonInput, ShalomCacheValue};
 use crate::selection::{
     SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
     resolve_object_selections,
@@ -29,7 +29,7 @@ pub struct NormalizationResult {
     pub snapshot: HashMap<CacheKey, Option<CacheRecord>>,
 }
 
-pub struct Normalizer<'a, S: CacheScalar = Value> {
+pub struct Normalizer<'a, S: ShalomCacheValue = Value> {
     global_ctx: SharedShalomGlobalContext,
     cache: &'a mut NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
@@ -66,7 +66,7 @@ impl<'a> Normalizer<'a, Value> {
     }
 }
 
-impl<'a, S: CacheScalar> Normalizer<'a, S> {
+impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
     fn with_input(
         global_ctx: SharedShalomGlobalContext,
         cache: &'a mut NormalizedCache<S>,
@@ -355,7 +355,7 @@ impl Normalizer<'_, Value> {
     }
 }
 
-impl<S: CacheScalar> Normalizer<'_, S> {
+impl<S: ShalomCacheValue> Normalizer<'_, S> {
     fn normalize_root<I: JsonInput<Scalar = S>>(
         &mut self,
         plans: &SelectionPlans,
@@ -852,7 +852,7 @@ fn input_string<I: JsonInput>(value: Option<I>) -> anyhow::Result<Option<String>
     Ok(value.map(I::string).transpose()?.flatten())
 }
 
-fn cached_typename_from_value<S: CacheScalar>(value: &CacheValue<S>) -> Option<String> {
+fn cached_typename_from_value<S: ShalomCacheValue>(value: &CacheValue<S>) -> Option<String> {
     match value {
         CacheValue::Ref(key) => key.split(':').next().map(|s| s.to_string()),
         CacheValue::Object(record) => record.get("__typename").and_then(|value| match value {
@@ -870,7 +870,7 @@ enum ListItemIdentity<S> {
     List,
 }
 
-impl<S: CacheScalar> PartialEq for ListItemIdentity<S> {
+impl<S: ShalomCacheValue> PartialEq for ListItemIdentity<S> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Ref(left), Self::Ref(right)) => left == right,

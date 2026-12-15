@@ -39,31 +39,21 @@ flutter pub add shalom shalom_flutter shalom_annotations
 - `package:shalom_annotations` provides `@Query`, `@Mutation`,
   `@Subscription`, and `@Fragment`, which the codegen scans for.
 
-## Native opaque cache
+## Native cache on stock Dart
 
-On native Dart and Flutter, opt into `useOpaqueCache` when creating a client
-with the matching Shalom native library:
+After `await ShalomRuntimeClient.initFlutterRustBridge()`, create the client
+normally: `ShalomRuntimeClient.create(schemaSdl: schema, link: link)`. Native
+Dart and Flutter use synchronous isolate-local FFI callbacks for JSON lookups,
+list access, scalar comparisons and constructing results. There is no cache
+flag or patched SDK. Use the matching Shalom native library and generated
+bindings. Web continues to use the WebAssembly bridge.
 
-```dart
-await ShalomRuntimeClient.initFlutterRustBridge();
-final client = ShalomRuntimeClient.create(
-  schemaSdl: schema,
-  link: link,
-  useOpaqueCache: true,
-);
-```
-
-`client.usesOpaqueCache` reports the backend actually selected. You can also
-set the default with `--dart-define=SHALOM_OPAQUE_CACHE=true`. No custom Dart
-SDK or Cargo feature is required. Web and older native libraries use the
-existing bridge. Regenerate operation and fragment classes with the matching
-CLI to decode shared projections directly.
-
-The opaque backend keeps scalar values in immutable chunks on the calling
-isolate. Rust owns normalized records, references, and the index used to
-notify observers. Equivalent active observers share a projected result.
-For large updates, delivery to all observers can be quicker even when the
-longest individual isolate pause is longer; see [benchmarks](benchmarks.md).
+Rust owns normalized records, entity keys and observer dependencies. Scalar
+values retained from Dart live on their original isolate. Mutable JSON custom
+scalars are snapshotted before retention. Equivalent watchers share immutable
+projections. Network links hand the cache decoded Dart maps: HTTP adapters
+can return the decoded envelope directly or a string for the link to decode;
+WebSocket data frames are decoded in Dart while Rust tracks protocol state.
 
 ## Web setup
 

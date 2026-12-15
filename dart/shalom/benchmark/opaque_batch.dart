@@ -36,10 +36,8 @@ Future<void> main(List<String> args) async {
 }
 
 Future<Map<String, Object?>> runObservedCache(List<String> args) async {
-  if (args.length != 2 || !{'--batch', '--frb'}.contains(args.last)) {
-    throw ArgumentError(
-      'Expected native library path followed by --batch or --frb',
-    );
+  if (args.length != 1) {
+    throw ArgumentError('Expected native library path');
   }
   final count = int.parse(Platform.environment['BENCH_ITEMS'] ?? '1000');
   final samples = int.parse(Platform.environment['BENCH_SAMPLES'] ?? '20');
@@ -48,13 +46,11 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
     throw ArgumentError('Invalid workload');
   }
   await ShalomRuntimeClient.initFlutterRustBridge(nativeLibPath: args.first);
-  final opaque = args.last == '--batch';
   final client = ShalomRuntimeClient.create(
     schemaSdl: fixture.schema,
     link: _IdleLink(),
-    useOpaqueCache: opaque,
   );
-  if (client.usesOpaqueCache != opaque) {
+  if (!client.usesOpaqueCache) {
     throw StateError('Requested backend is unavailable');
   }
   client.registerOperation(document: fixture.query);
@@ -188,7 +184,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
       throw StateError('Projection differs from the full input fixture');
     }
     return {
-      'backend': opaque ? 'batch' : 'frb',
+      'backend': 'callbacks',
       'items': count,
       'watchers': watchers,
       'unit': 'ms',

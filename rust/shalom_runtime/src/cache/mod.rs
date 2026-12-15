@@ -3,7 +3,7 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
-use crate::json_value::CacheScalar;
+use crate::json_value::ShalomCacheValue;
 
 pub type CacheKey = String;
 pub type CacheRecord<S = Value> = HashMap<String, CacheValue<S>>;
@@ -111,7 +111,7 @@ impl NormalizedCache {
     }
 }
 
-impl<S: CacheScalar> NormalizedCache<S> {
+impl<S: ShalomCacheValue> NormalizedCache<S> {
     /// A locator may survive replacement of a nullable field with null.
     /// Only a live value can serve as the root of a fragment read/watch.
     pub fn fragment_anchor(&self, key: &str) -> Option<std::borrow::Cow<'_, CacheValue<S>>> {
@@ -180,7 +180,7 @@ impl<S: CacheScalar> NormalizedCache<S> {
     }
 }
 
-impl<S: CacheScalar> NormalizedCache<S> {
+impl<S: ShalomCacheValue> NormalizedCache<S> {
     /// Deletes an entity record by its [id],
     /// unlinking all references to it across other records in the cache (removing it from lists,
     /// setting single references to null) and returns the set of changed cache ref paths along
@@ -226,13 +226,13 @@ impl<S: CacheScalar> NormalizedCache<S> {
     }
 }
 
-pub fn unlink_record_target<S: CacheScalar>(record: &mut CacheRecord<S>, target: &str) {
+pub fn unlink_record_target<S: ShalomCacheValue>(record: &mut CacheRecord<S>, target: &str) {
     for value in record.values_mut() {
         unlink_cache_value_target(value, target);
     }
 }
 
-pub fn unlink_cache_value_target<S: CacheScalar>(value: &mut CacheValue<S>, target: &str) {
+pub fn unlink_cache_value_target<S: ShalomCacheValue>(value: &mut CacheValue<S>, target: &str) {
     match value {
         CacheValue::Ref(k) if k == target => {
             *value = CacheValue::Scalar(S::from_json(Value::Null));
@@ -250,7 +250,7 @@ pub fn unlink_cache_value_target<S: CacheScalar>(value: &mut CacheValue<S>, targ
     }
 }
 
-fn prune_cache_value<S: CacheScalar>(
+fn prune_cache_value<S: ShalomCacheValue>(
     value: &mut CacheValue<S>,
     target: &str,
     base_key: &str,

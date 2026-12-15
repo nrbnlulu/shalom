@@ -1221,19 +1221,17 @@ impl ShalomRuntime {
 
     /// Read a caller-owned cache using this runtime's registered operation.
     /// The caller controls the lifetime and threading of its scalar storage.
-    pub fn read_operation_from_cache<S, O>(
+    pub fn read_operation_from_cache<'a, S: crate::json_value::ShalomCacheValue + 'a>(
         &self,
         cache: &NormalizedCache<S>,
         op_name: &str,
         anchor: Option<&str>,
         variables: Option<&Map<String, Value>>,
-        output: O,
+        output: S::Output<'a>,
         plans: &crate::selection::SelectionPlans,
-    ) -> anyhow::Result<crate::read::ReadResult<O::Value>>
-    where
-        S: crate::json_value::CacheScalar,
-        O: crate::json_value::JsonOutput<S>,
-    {
+    ) -> anyhow::Result<
+        crate::read::ReadResult<<S::Output<'a> as crate::json_value::JsonOutput<S>>::Value>,
+    > {
         plans.bind_registry(&self.cache_generation);
         let reader = CacheReader::with_output(self.engine.global_ctx(), cache, variables, output);
         match anchor {
@@ -1245,13 +1243,13 @@ impl ShalomRuntime {
     }
 
     /// Normalize into a caller-owned cache without building a response tree.
-    pub fn write_operation_to_cache<I: crate::json_value::JsonInput>(
+    pub fn write_operation_to_cache<'a, S: crate::json_value::ShalomCacheValue + 'a>(
         &self,
-        cache: &mut NormalizedCache<I::Scalar>,
+        cache: &mut NormalizedCache<S>,
         op_name: &str,
         anchor: Option<&str>,
         variables: Option<&Map<String, Value>>,
-        input: I,
+        input: S::Input<'a>,
         plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
         plans.bind_registry(&self.cache_generation);
@@ -1272,12 +1270,12 @@ impl ShalomRuntime {
     }
 
     /// Normalize one absolute list window into an unpublished staging cache.
-    pub fn write_operation_window<I: crate::json_value::JsonInput>(
+    pub fn write_operation_window<'a, S: crate::json_value::ShalomCacheValue + 'a>(
         &self,
-        cache: &mut NormalizedCache<I::Scalar>,
+        cache: &mut NormalizedCache<S>,
         name: &str,
         variables: Option<&Map<String, Value>>,
-        input: I,
+        input: S::Input<'a>,
         range: std::ops::Range<usize>,
         plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
@@ -1425,7 +1423,7 @@ impl ShalomRuntime {
         })
     }
 
-    pub fn evict_from_cache<S: crate::json_value::CacheScalar>(
+    pub fn evict_from_cache<S: crate::json_value::ShalomCacheValue>(
         &self,
         cache: &mut NormalizedCache<S>,
         name: &str,

@@ -728,6 +728,13 @@ class _OpaqueClient extends ShalomRuntimeClient
           case GraphQLError(:final errors, :final extensions):
             return GraphQLError(errors: errors, extensions: extensions);
           case LinkExceptionResponse(:final errors):
+            if (errors.any(
+              (error) =>
+                  error is ShalomTransportException &&
+                  error.code == 'RESPONSE_DECODE_ERROR',
+            )) {
+              return LinkExceptionResponse(errors);
+            }
             final delay = _retry(retryDelay);
             if (delay == null) return LinkExceptionResponse(errors);
             final wait = Completer<void>();

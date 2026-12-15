@@ -1622,6 +1622,7 @@ name = "shalom_ffi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dart-sys",
  "flutter_rust_bridge",
  "log",
  "serde",

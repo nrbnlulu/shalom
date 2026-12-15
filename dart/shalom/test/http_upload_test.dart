@@ -10,9 +10,10 @@ class _Transport implements ShalomMultipartHttpTransport {
   HttpMethod? method;
   Object? error;
   bool consumeFiles = false;
+  Object? responseBody = '{"data":{"upload":"ok"}}';
 
   @override
-  Future<String> request({
+  Future<Object?> request({
     required HttpMethod method,
     required String url,
     required JsonObject data,
@@ -22,7 +23,7 @@ class _Transport implements ShalomMultipartHttpTransport {
     this.method = method;
     json = data;
     this.headers = headers;
-    return '{"data":{"upload":"ok"}}';
+    return responseBody;
   }
 
   @override
@@ -88,6 +89,42 @@ void main() {
       contentType: 'image/png',
     );
   });
+
+  test(
+    'HTTP link passes the original decoded map and envelope metadata',
+    () async {
+      final data = <String, dynamic>{'upload': 'ok'};
+      final transport = _Transport()
+        ..responseBody = {
+          'data': data,
+          'errors': [
+            {'message': 'partial'},
+          ],
+          'extensions': {'trace': 1},
+        };
+      final link = HttpLink(
+        transportLayer: transport,
+        url: 'https://example.test',
+      );
+      final event =
+          await link.request(request: _request({})).single
+              as GraphQLData<GraphQLLinkPayload>;
+      expect(
+        identical((event.data as DartGraphQLLinkPayload).data, data),
+        isTrue,
+      );
+      expect(event.errors!.single['message'], 'partial');
+      expect(event.extensions, {'trace': 1});
+      transport.responseBody = 'broken';
+      final invalid =
+          await link.request(request: _request({})).single
+              as LinkExceptionResponse;
+      expect(
+        (invalid.errors.single as ShalomTransportException).code,
+        'RESPONSE_DECODE_ERROR',
+      );
+    },
+  );
 
   test(
     'nested lists, nulls and repeated files produce multipart paths',

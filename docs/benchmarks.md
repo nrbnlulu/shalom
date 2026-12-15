@@ -1,57 +1,36 @@
 # Benchmarks
 
-## Stock Dart: opaque batches
+## Stock Dart: callbacks versus opaque batches
 
-This comparison uses `ShalomRuntimeClient.writeOperation` and `request` on
-both backends. Each write changes the first title in a complete response
-containing items, tags and shared owners. The measurement ends when all ten
-watchers receive the new value. The benchmark decoder wraps the result as a
-model; it does not measure construction of an entire generated model graph.
+The parent PR (#184, `83aa632`) uses opaque batches. This comparison branch
+uses direct JSON callbacks by default. Both runs use the regular client and
+same query: one title changes in a complete response containing items, tags
+and shared owners, and all ten watchers must receive the new revision.
 
-| Items | Default FRB | `useOpaqueCache: true` |
-|---:|---:|---:|
-| 1,000 | 163 ms | 22 ms |
-| 10,000 | 3,423 ms | 435 ms |
+| Items | #184 batches: delivery | Callbacks: delivery | #184 batches: isolate gap p95 | Callbacks: isolate gap p95 |
+|---:|---:|---:|---:|---:|
+| 1,000 | 10.84 ms | 11.64 ms | 6.71 ms | 6.74 ms |
+| 10,000 | 187.81 ms | 177.74 ms | 104.34 ms | 91.55 ms |
 
-Faster delivery does not imply shorter isolate pauses: at 10,000 items the
-p95 longest timer gap was **250 ms opaque vs 132 ms default**. Encoding
-structure and building a complete shared projection still have synchronous
-costs. The backend is opt-in. These are Linux standalone AOT results on a
-Core Ultra 7 255HX (CPUs 0–7), release Rust, stock Dart 3.15.0-118.1.beta;
-medians of three fresh process medians, five measured updates after three
-warm-ups. The timer figure is the median of the three run-level p95s.
+Linux x64 / Intel Core Ultra 7 255HX, CPUs 0–7, stock Dart
+3.15.0-118.1.beta AOT, release Rust. Four fresh processes per arm and size,
+alternating backend order, three warm-ups and ten measured updates. Reported
+values are medians of the four process medians (or process p95s for the
+1 ms timer probe). Results measure cache delivery, not physical frame times
+or app-level input latency. The T5HOB burst results on #184 are for the
+parent implementation; this callback revision has not been through that replay.
 
-Reproduce on Linux from the repository root:
+Reproduce in each checkout on Linux:
 
 ```bash
 cargo build --locked --release -j 2 -p shalom_ffi
 lib="$PWD/target/release/libshalom_ffi.so"
 cd dart/shalom
 dart pub get
-dart compile aot-snapshot benchmark/opaque_batch.dart -o /tmp/opaque.aot
-for mode in --frb --batch; do
-  BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=5 \
-    dartaotruntime /tmp/opaque.aot "$lib" "$mode"
-done
+dart compile aot-snapshot benchmark/opaque_batch.dart -o /tmp/cache.aot
+BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=10 \
+  dartaotruntime /tmp/cache.aot "$lib"  # append --batch on #184 only
 ```
-
-### Input responsiveness during a queued read/merge/write burst
-
-A separate Linux profile-mode app replay started with 1,000 records and
-published 120 distinct subscription updates at 12/s. The app read the
-registered query, merged one delta, and wrote the entire list per update.
-On the previous opaque backend (`99f25f1`), all 120 updates arrived in order,
-but a 100 ms timer ran **11.3 seconds late** during the matched input trial.
-After adding an event-loop break between accumulated one-shot projection
-work and its consumer, three runs delivered all 120 updates in order, showed
-the final count of 1,120, and recorded **no timer excess above 150 ms**.
-In the matched trial, all 18 keyboard probes sent during publication and
-drain reached the app; the slowest key-down acknowledgment took 115 ms.
-
-This fixes starvation across chained Futures, not the cost of a single
-synchronous projection or model decode. Publish-to-cache p95 was still
-3.31 s versus 3.34 s before the change. These measurements do not establish
-frame-rate performance or sustainable throughput at 12 full-list writes/s.
 
 ## Dart client CI measurements
 

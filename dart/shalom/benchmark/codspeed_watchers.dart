@@ -55,8 +55,7 @@ Future<void> main(List<String> args) async {
   var done = Completer<void>();
   const timeout = Duration(seconds: 90);
   try {
-    if (client.usesOpaqueCache !=
-        const bool.fromEnvironment('SHALOM_OPAQUE_CACHE')) {
+    if (!client.usesOpaqueCache) {
       throw StateError('Requested cache backend is unavailable');
     }
     client.registerOperation(document: fixture.query);

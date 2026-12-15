@@ -2,8 +2,19 @@ use std::fmt::Debug;
 
 use serde_json::{Map, Value};
 
-/// A leaf in the normalized cache, including JSON-valued custom scalars.
-pub trait CacheScalar: Debug + Clone + PartialEq {
+/// Host-specific values for normalized cache storage, traversal and projection.
+/// `Input` is a borrowed cursor for one write; `Self` is a retained leaf,
+/// including JSON-valued custom scalars; `Output` constructs a projected
+/// value in the host representation. None of these requires a Dart VM in core.
+pub trait ShalomCacheValue: Debug + Clone + PartialEq {
+    /// Borrowed view used for field lookup, indexing and retention during a write.
+    type Input<'a>: JsonInput<Scalar = Self>
+    where
+        Self: 'a;
+    /// Constructs the host representation during projection.
+    type Output<'a>: JsonOutput<Self>
+    where
+        Self: 'a;
     fn from_json(value: Value) -> Self;
     fn is_null(&self) -> bool;
     fn string(&self) -> Option<String>;
@@ -12,7 +23,9 @@ pub trait CacheScalar: Debug + Clone + PartialEq {
     }
 }
 
-impl CacheScalar for Value {
+impl ShalomCacheValue for Value {
+    type Input<'a> = &'a Value;
+    type Output<'a> = SerdeOutput;
     fn from_json(value: Value) -> Self {
         value
     }
@@ -54,7 +67,7 @@ impl CacheScalar for Value {
 /// Read a response in its original representation. Child cursors borrow the
 /// source; the normalizer retains only the selected leaves it writes.
 pub trait JsonInput: Copy {
-    type Scalar: CacheScalar;
+    type Scalar: ShalomCacheValue;
 
     fn is_null(self) -> bool;
     fn is_object(self) -> bool;
@@ -95,7 +108,7 @@ impl JsonInput for &Value {
     }
 
     fn string(self) -> anyhow::Result<Option<String>> {
-        Ok(CacheScalar::string(self))
+        Ok(ShalomCacheValue::string(self))
     }
 
     fn id(self) -> anyhow::Result<Option<String>> {
@@ -108,7 +121,7 @@ impl JsonInput for &Value {
 }
 
 /// Construct result containers directly in the requested representation.
-pub trait JsonOutput<S: CacheScalar> {
+pub trait JsonOutput<S: ShalomCacheValue> {
     type Value;
 
     fn scalar(&self, value: &S) -> anyhow::Result<Self::Value>;

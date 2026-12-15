@@ -245,9 +245,10 @@ void main() {
 
   test('runtime initialises without error', () async {
     final client = _makeClient([]);
-    if (const bool.fromEnvironment('SHALOM_REQUIRE_OPAQUE_CACHE')) {
-      expect(client.usesOpaqueCache, isTrue);
-    }
+    expect(
+      client.usesOpaqueCache,
+      const bool.fromEnvironment('dart.library.ffi'),
+    );
     await client.dispose();
   });
 
@@ -262,7 +263,6 @@ void main() {
       ''',
         link: _NeverLink(),
         config: runtimeConfig(gcInterval: const Duration(hours: 1)),
-        useOpaqueCache: true,
       );
       addTearDown(client.dispose);
       expect(
@@ -326,7 +326,6 @@ void main() {
           ),
         ]),
         config: runtimeConfig(gcInterval: const Duration(hours: 1)),
-        useOpaqueCache: true,
       );
       addTearDown(client.dispose);
       client.registerOperation(
@@ -387,7 +386,6 @@ void main() {
       schemaSdl: _schemaSdl,
       config: runtimeConfig(gcInterval: const Duration(milliseconds: 15)),
       link: _NeverLink(),
-      useOpaqueCache: true,
     );
     addTearDown(client.dispose);
     if (!client.usesOpaqueCache) return;
@@ -425,7 +423,6 @@ void main() {
         schemaSdl: _schemaSdl,
         config: runtimeConfig(gcInterval: const Duration(hours: 1)),
         link: _NeverLink(),
-        useOpaqueCache: true,
       );
       addTearDown(client.dispose);
       client.registerOperation(
@@ -783,7 +780,43 @@ void main() {
     sansio.dispose();
   });
 
-  test('WebSocketLink transfers buffered data before completion', () async {
+  test(
+    'WebSocket next delivers a Dart map with partial errors and extensions',
+    () async {
+      final link = WebSocketLink(
+        transport: _ResponseWebSocketTransport(
+          payload: {
+            'data': {'version': 'ok'},
+            'errors': [
+              {'message': 'partial'},
+            ],
+            'extensions': {'trace': 'ws'},
+          },
+        ),
+        url: 'ws://test',
+        autoReconnect: false,
+      );
+      addTearDown(link.dispose);
+      final event =
+          await link
+                  .request(
+                    request: Request(
+                      query: 'subscription V {version}',
+                      opName: 'V',
+                      opType: OperationType.Subscription,
+                      variables: {},
+                    ),
+                  )
+                  .first
+                  .timeout(const Duration(seconds: 5))
+              as GraphQLData<GraphQLLinkPayload>;
+      expect((event.data as DartGraphQLLinkPayload).data, {'version': 'ok'});
+      expect(event.errors!.single['message'], 'partial');
+      expect(event.extensions, {'trace': 'ws'});
+    },
+  );
+
+  test('WebSocketLink transfers decoded data before completion', () async {
     const version = 'v1\u0000שלום😀';
     final link = WebSocketLink(
       transport: _ResponseWebSocketTransport(
@@ -810,7 +843,7 @@ void main() {
     expect(_expectData(response)['version'], version);
   });
 
-  test('WebSocketLink transfers buffered GraphQL errors', () async {
+  test('WebSocketLink transfers decoded GraphQL errors', () async {
     final link = WebSocketLink(
       transport: _ResponseWebSocketTransport(
         responseType: 'error',

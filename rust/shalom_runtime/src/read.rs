@@ -9,7 +9,7 @@ use shalom_core::operation::types::{FieldSelection, SelectionKind};
 use shalom_core::schema::types::GraphQLAny;
 
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
-use crate::json_value::{CacheScalar, JsonOutput, SerdeOutput};
+use crate::json_value::{JsonOutput, SerdeOutput, ShalomCacheValue};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
     SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
@@ -23,7 +23,7 @@ pub struct ReadResult<V = Value> {
     pub missing_refs: HashSet<String>,
 }
 
-pub struct CacheReader<'a, S: CacheScalar = Value, O: JsonOutput<S> = SerdeOutput> {
+pub struct CacheReader<'a, S: ShalomCacheValue = Value, O: JsonOutput<S> = SerdeOutput> {
     global_ctx: SharedShalomGlobalContext,
     cache: &'a NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
@@ -40,7 +40,7 @@ impl<'a> CacheReader<'a> {
     }
 }
 
-impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
+impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
     pub fn with_output(
         global_ctx: SharedShalomGlobalContext,
         cache: &'a NormalizedCache<S>,
@@ -497,7 +497,7 @@ impl<'a, S: CacheScalar, O: JsonOutput<S>> CacheReader<'a, S, O> {
     }
 }
 
-fn cached_typename_from_record<S: CacheScalar>(record: &CacheRecord<S>) -> Option<String> {
+fn cached_typename_from_record<S: ShalomCacheValue>(record: &CacheRecord<S>) -> Option<String> {
     record.get("__typename").and_then(|value| match value {
         CacheValue::Scalar(scalar) => scalar.string(),
         _ => None,

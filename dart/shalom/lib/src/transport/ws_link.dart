@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' show log;
 
 import 'package:shalom/src/rust/api/ws.dart';
@@ -132,8 +133,8 @@ class WebSocketLink extends GraphQLLink {
 
 /// Owns a single physical WebSocket connection and its `graphql-transport-ws`
 /// protocol state. Dart owns the socket (via [WebSocketTransport]); Rust owns
-/// the protocol state. On each received frame [wsOnMessage] is called
-/// synchronously — no Future overhead on the hot path.
+/// the protocol state. Data frames are decoded once in Dart; control messages
+/// and operation registration remain with the Rust state machine.
 ///
 /// [_ops] holds only the Dart [StreamController] handles — Rust's internal
 /// `operations` map is the authoritative record of which ops are subscribed
@@ -286,6 +287,33 @@ class _Socket {
   Future<void> _handleMessage(String message) async {
     final List<WsLinkEvent> events;
     try {
+      final frame = jsonDecode(message);
+      if (frame is JsonObject &&
+          (frame['type'] == 'next' || frame['type'] == 'error')) {
+        final id = frame['id'] as String;
+        if (frame['type'] == 'next') {
+          if (!wsHasActiveOperation(sansio: _sansio!, opId: id)) {
+            throw FormatException('received next for unknown operation $id');
+          }
+          final payload = frame['payload'];
+          if (payload is! JsonObject) {
+            throw const FormatException('next requires a GraphQL object');
+          }
+          _ops[id]?.controller.add(decodedLinkResponse(payload));
+        } else {
+          final errors = List<JsonObject>.from(frame['payload'] as List);
+          _ops[id]?.controller.add(GraphQLError(errors: errors));
+          // Process the terminal transition in Rust without sending the payload.
+          final terminal = wsOnMessage(
+            sansio: _sansio!,
+            raw: jsonEncode({'type': 'complete', 'id': id}),
+          );
+          for (final event in terminal) {
+            await _dispatch(event);
+          }
+        }
+        return;
+      }
       events = wsOnMessage(sansio: _sansio!, raw: message);
     } catch (e) {
       _closeTransport(4400, e.toString());

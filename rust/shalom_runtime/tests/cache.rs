@@ -3176,7 +3176,7 @@ fn staged_windows_reject_invalid_ranges_before_editing_the_cache() {
         "query Q { users { id } }",
     );
     rt.register_operation("query Q { users { id } }").unwrap();
-    let mut stage = shalom_runtime::cache::NormalizedCache::default();
+    let mut stage = shalom_runtime::cache::NormalizedCache::<Value>::default();
     let write = |stage: &mut _, data: &Value, range| {
         rt.write_operation_window(stage, "Q", None, data, range, &Default::default())
     };
@@ -3211,7 +3211,7 @@ fn reusable_plans_follow_fragment_replacements_for_reads_writes_and_windows() {
     );
     rt.register_operation("fragment A on User { id } query Q {users { ...A }}")
         .unwrap();
-    let mut stage = shalom_runtime::cache::NormalizedCache::default();
+    let mut stage = shalom_runtime::cache::NormalizedCache::<Value>::default();
     let plans = shalom_runtime::selection::SelectionPlans::default();
     let data = json!({"users":[{"id":"1","name":"Alice","age":37}]});
     rt.write_operation_to_cache(&mut stage, "Q", None, None, &data, &plans)

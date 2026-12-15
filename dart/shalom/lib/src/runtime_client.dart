@@ -145,7 +145,7 @@ class ShalomRuntimeClient {
   /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
   /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
   /// URL. [nativeLibPath] optionally overrides the native library. Native
-  /// cache capabilities are probed on the same library used by the bridge.
+  /// cache callbacks are registered on the isolate that owns the client.
   ///
   /// Call this once in `main()` before creating any links or the runtime:
   /// ```dart
@@ -177,18 +177,17 @@ class ShalomRuntimeClient {
   /// Use [runtimeConfig] to build [config] from [Duration]s (e.g. to tune the
   /// GC sweep interval or retention grace period).
   ///
-  /// [useOpaqueCache] opts this client into isolate-owned native records
-  /// on stock Dart via FRB opaque batches. Unsupported targets use FRB. Inspect [usesOpaqueCache] to check.
+  /// Native clients use the callback-backed cache on stock Dart. Web uses
+  /// the WebAssembly bridge because Dart FFI callbacks are unavailable.
   static ShalomRuntimeClient create({
     required String schemaSdl,
     rs_runtime.RuntimeConfigInput? config,
     required GraphQLLink link,
     rs_runtime.LogLevel? logLevel,
-    bool useOpaqueCache = const bool.fromEnvironment('SHALOM_OPAQUE_CACHE'),
   }) {
     final handle = rs_runtime.initRuntime(schemaSdl: schemaSdl, config: config);
     final native = _opaqueCacheLibrary;
-    if (useOpaqueCache && native != null) {
+    if (native != null) {
       return _OpaqueClient(handle, link, native, config);
     }
     final client = ShalomRuntimeClient._(handle, link);

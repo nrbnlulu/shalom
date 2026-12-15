@@ -32,7 +32,6 @@ void opaqueObserverCases() {
     final c = ShalomRuntimeClient.create(
       schemaSdl: schema,
       link: link,
-      useOpaqueCache: true,
       config: runtimeConfig(gcInterval: const Duration(hours: 1)),
     );
     addTearDown(c.dispose);

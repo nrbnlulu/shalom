@@ -11,6 +11,8 @@ import 'opaque_cache_api.dart';
 import 'rust/frb_generated.dart';
 import 'shalom_core_base.dart';
 
+part 'dart_value_callbacks.dart';
+
 String _variablesKey(JsonObject? variables) {
   Object? sorted(Object? value) {
     if (value is Map) {
@@ -58,81 +60,22 @@ class _PendingWrite {
   final done = Completer<void>();
 }
 
-typedef _Equal = Bool Function(Int64, Uint32, Int64, Uint32);
 typedef _Reply = Handle Function(Pointer<Uint8>, UintPtr);
 typedef _Call = Handle Function(
   Pointer<Void>,
   Pointer<Uint8>,
   UintPtr,
-  Pointer<UintPtr>,
-  UintPtr,
+  Handle,
   Pointer<NativeFunction<_Reply>>,
 );
-
-/// The stock FRB runtime retains chunks, not individual Dart handles. Keep
-/// only weak lookups here: removing cache records or dropping a checkpoint
-/// lets Rust release the last strong reference to each chunk.
-class _Slots {
-  static const chunkSize = 128; // Matches CHUNK in opaque_cache.rs.
-  static int next = 1;
-  static final live = <int, WeakReference<List<Object?>>>{};
-  static final cleanup = Finalizer<int>((id) => live.remove(id));
-  static List<Object?> get(int id) => live[id]!.target!;
-  static bool equal(int a, int i, int b, int j) {
-    final left = get(a)[i], right = get(b)[j];
-    if (left is double && right is double && left == 0 && right == 0) {
-      return left.isNegative == right.isNegative;
-    }
-    return (left is int) == (right is int) && left == right;
-  }
-
-  static final compare = NativeCallable<_Equal>.isolateLocal(
-    equal,
-    exceptionalReturn: false,
-  )..keepIsolateAlive = false;
-  static final reply = NativeCallable<_Reply>.isolateLocal(_decode)
-    ..keepIsolateAlive = false;
-  static Object? _decode(Pointer<Uint8> bytes, int size) =>
-      jsonDecode(utf8.decode(bytes.asTypedList(size)));
-}
-
-class _Input {
-  final chunks = <List<Object?>>[];
-  int offset = 0;
-  Object? pack(Object? value, {bool metadata = false, int depth = 0}) {
-    if (depth > 128) throw const FormatException('JSON nesting exceeds 128');
-    if (value == null || value is bool) return value;
-    if (value is double && !value.isFinite) return null;
-    if (value is Map) {
-      return <String, Object?>{
-        for (final e in value.entries)
-          e.key as String: pack(
-            e.value,
-            metadata: e.key == 'id' || e.key == '__typename',
-            depth: depth + 1,
-          ),
-      };
-    }
-    if (value is List) {
-      return [for (final e in value) pack(e, depth: depth + 1)];
-    }
-    if (value is! String && value is! num) {
-      throw const FormatException('Not a JSON value');
-    }
-    if (metadata) return value is String ? 's$value' : 'n$value';
-    if (offset % _Slots.chunkSize == 0) chunks.add([]);
-    chunks.last.add(value);
-    return offset++;
-  }
-}
+Object? _decodeReply(Pointer<Uint8> bytes, int length) =>
+    jsonDecode(utf8.decode(bytes.asTypedList(length)));
 
 class OpaqueCacheLibrary {
   final DynamicLibrary library;
   OpaqueCacheLibrary._(this.library);
-  static OpaqueCacheLibrary? fromLibrary(DynamicLibrary lib) =>
-      lib.providesSymbol('shalom_opaque_open')
-      ? OpaqueCacheLibrary._(lib)
-      : null;
+  static OpaqueCacheLibrary fromLibrary(DynamicLibrary lib) =>
+      OpaqueCacheLibrary._(lib);
   OpaqueCacheApi openCache(
     RuntimeHandle runtime, {
     Duration retentionGrace = Duration.zero,
@@ -152,8 +95,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     Pointer<Void>,
     Pointer<Uint8>,
     int,
-    Pointer<UintPtr>,
-    int,
+    Object?,
     Pointer<NativeFunction<_Reply>>,
   )
   _call;
@@ -171,30 +113,28 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
               Pointer<Void>,
               Pointer<Uint8>,
               int,
-              Pointer<UintPtr>,
-              int,
+              Object?,
               Pointer<NativeFunction<_Reply>>,
             )
-          >('shalom_opaque_call'),
+          >('shalom_callback_call'),
       _close = lib
           .lookupFunction<
             Void Function(Pointer<Void>),
             void Function(Pointer<Void>)
           >('shalom_opaque_close'),
-      _cache =
-          lib.lookupFunction<
-            Pointer<Void> Function(
-              UintPtr,
-              Uint64,
-              Pointer<NativeFunction<_Equal>>,
-            ),
-            Pointer<Void> Function(int, int, Pointer<NativeFunction<_Equal>>)
-          >('shalom_opaque_open')(
-            // ignore: invalid_use_of_internal_member
-            (runtime as RuntimeHandleImpl).frbInternalCstEncode(move: false),
-            grace.inMilliseconds,
-            _Slots.compare.nativeFunction,
-          ) {
+      _cache = using((arena) {
+        final open = lib
+            .lookupFunction<
+              Pointer<Void> Function(UintPtr, Uint64, Pointer<_Callbacks>),
+              Pointer<Void> Function(int, int, Pointer<_Callbacks>)
+            >('shalom_callback_open');
+        return open(
+          // ignore: invalid_use_of_internal_member
+          (runtime as RuntimeHandleImpl).frbInternalCstEncode(move: false),
+          grace.inMilliseconds,
+          _Callbacks.create(arena),
+        );
+      }) {
     _finalizer.attach(this, (_cache, _close), detach: this);
   }
 
@@ -209,10 +149,6 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
     bool? last,
     JsonObject? data,
   }) {
-    final input = _Input();
-    final tree = data == null ? null : input.pack(data);
-    final first = _Slots.next;
-    _Slots.next += input.chunks.length;
     final bytes = utf8.encode(
       jsonEncode({
         'op': op,
@@ -223,60 +159,30 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
         'start': ?start,
         'end': ?end,
         'last': ?last,
-        'tree': ?tree,
-        'firstBatch': first,
       }),
     );
     return using((arena) {
       final p = arena<Uint8>(bytes.length);
       p.asTypedList(bytes.length).setAll(0, bytes);
-      final count = input.chunks.length;
-      final handles = count == 0
-          ? nullptr.cast<UintPtr>()
-          : arena<UintPtr>(count);
-      // Use the owning FRB isolate’s handler port for DartOpaque disposal.
-      // ignore: invalid_use_of_internal_member
-      final api = RustLib.instance.api as RustLibApiImpl;
-      for (var i = 0; i < count; i++) {
-        final chunk = input.chunks[i];
-        _Slots.live[first + i] = WeakReference(chunk);
-        _Slots.cleanup.attach(chunk, first + i);
-        handles[i] = api.generalizedFrbRustBinding
-            .dartOpaqueDart2RustEncode(chunk, api.portManager.dartHandlerPort)
-            .address;
-      }
-      final result = _call(
+      final raw = _call(
         _cache,
         p,
         bytes.length,
-        handles,
-        count,
-        _Slots.reply.nativeFunction,
-      ) as List;
+        data,
+        Pointer.fromFunction<_Reply>(_decodeReply),
+      );
+      if ((op == 'read' || op == 'partial' || op == 'entry') &&
+          (raw == null || raw is JsonObject)) {
+        return raw;
+      }
+      final result = raw as List;
       if (result.first != true) throw FormatException(result.last as String);
       return result.last;
     });
   }
 
-  Object? _project(Object? node, {required bool freeze}) {
-    if (node is int) {
-      return _Slots.get(node ~/ _Slots.chunkSize)[node % _Slots.chunkSize];
-    }
-    if (node is List) {
-      if (node.first == false) return node[1];
-      final values = [
-        for (var i = 1; i < node.length; i++) _project(node[i], freeze: freeze),
-      ];
-      return freeze ? sealOwnedList(values) : values;
-    }
-    if (node is JsonObject) {
-      final values = node.map<String, dynamic>(
-        (k, v) => MapEntry(k, _project(v, freeze: freeze)),
-      );
-      return freeze ? sealOwnedMap(values) : values;
-    }
-    return node;
-  }
+  Object? _project(Object? node, {required bool freeze}) =>
+      freeze ? snapshotJson(node) : _mutableCopy(node);
 
   static bool _equalValues(Object? left, Object? right) {
     if (identical(left, right)) return true;
@@ -491,7 +397,7 @@ final class _OpaqueCache implements Finalizable, OpaqueCacheApi {
               name: name,
               vars: vars,
               anchor: anchor,
-              data: start <= 0 ? data : null,
+              data: data,
               start: start,
               end: end,
               last: last,

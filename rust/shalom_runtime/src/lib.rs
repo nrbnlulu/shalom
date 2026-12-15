@@ -10,6 +10,7 @@ pub mod runtime;
 pub mod sansio_protocols;
 pub mod selection;
 
+pub use json_value::ShalomCacheValue;
 pub use runtime::{
     ExecutionPolicy, KeySubscriberInfo, ObservedRef, OptimisticWriteId, RuntimeConfig,
     RuntimeResponse, RuntimeResponseStream, ShalomRuntime, SubscriptionError, SubscriptionId,

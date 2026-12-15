@@ -221,7 +221,7 @@ impl WsStateMachine {
             IncomingMessage::Pong { payload } => Ok(vec![WsEvent::PongReceived { payload }]),
 
             IncomingMessage::Next { id, payload } => {
-                if !self.operations.contains_key(&id) {
+                if !self.has_active_operation(&id) {
                     return Err(WsProtocolError {
                         code: 4400,
                         reason: format!("received next for unknown operation {id}"),
@@ -258,6 +258,10 @@ impl WsStateMachine {
     /// Whether the connection has been acknowledged by the server.
     pub fn is_connected(&self) -> bool {
         self.state == ConnectionState::Connected
+    }
+
+    pub fn has_active_operation(&self, id: &str) -> bool {
+        self.operations.contains_key(id)
     }
 
     /// All currently active operation ids.

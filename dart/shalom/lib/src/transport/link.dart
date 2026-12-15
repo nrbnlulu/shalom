@@ -217,7 +217,21 @@ GraphQLResponse<T> _decodeRawResponse<T>(
   String raw,
   T Function(JsonObject) decoder,
 ) {
-  final response = jsonDecode(raw);
+  return _decodeEnvelope(jsonDecode(raw), decoder);
+}
+
+/// Decode once at the transport edge. A JSON-aware HTTP adapter may supply
+/// its already decoded object instead of serializing it back to text.
+GraphQLResponse<GraphQLLinkPayload> decodedLinkResponse(Object? body) =>
+    _decodeEnvelope(
+      body is String ? jsonDecode(body) : body,
+      (data) => DartGraphQLLinkPayload(data: data),
+    );
+
+GraphQLResponse<T> _decodeEnvelope<T>(
+  Object? response,
+  T Function(JsonObject) decoder,
+) {
   if (response is! Map<String, dynamic>) {
     throw const FormatException('GraphQL response must be a JSON object');
   }
