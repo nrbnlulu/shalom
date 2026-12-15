@@ -38,6 +38,7 @@ pub struct Normalizer<'a, S: ShalomCacheValue = Value> {
     capture_snapshot: bool,
     snapshot: HashMap<CacheKey, Option<CacheRecord<S>>>,
     pending_refs: Vec<(CacheKey, CacheLocator)>,
+    comparison_paths: Vec<String>,
     output_scalar: Option<fn(&S) -> Value>,
     root_window: Option<std::ops::Range<usize>>,
 }
@@ -83,6 +84,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             capture_snapshot,
             snapshot: HashMap::new(),
             pending_refs: Vec::new(),
+            comparison_paths: Vec::new(),
             output_scalar,
             root_window: None,
         }
@@ -101,7 +103,10 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         plans: &SelectionPlans,
     ) -> anyhow::Result<HashSet<CacheKey>> {
         let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, true, None);
-        match normalizer.normalize_root(plans, root, selections, input) {
+        let result = normalizer
+            .normalize_root(plans, root, selections, input)
+            .and_then(|_| normalizer.finish_comparisons(input));
+        match result {
             Ok(_) => {
                 normalizer.commit_refs();
                 Ok(normalizer.changed)
@@ -162,6 +167,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, false, None);
         normalizer.root_window = Some(range);
         normalizer.normalize_root(plans, operation_root(op), selections, input)?;
+        normalizer.finish_comparisons(input)?;
         normalizer.commit_refs();
         Ok(normalizer.changed)
     }
@@ -170,6 +176,20 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         for (key, locator) in self.pending_refs.drain(..) {
             self.cache.record_ref(key, locator);
         }
+    }
+
+    fn finish_comparisons<I: JsonInput<Scalar = S>>(&mut self, input: I) -> anyhow::Result<()> {
+        if self.comparison_paths.is_empty() {
+            return Ok(());
+        }
+        let mut changes = vec![0; self.comparison_paths.len()];
+        input.finish_comparisons(&mut changes)?;
+        for (path, changed) in self.comparison_paths.drain(..).zip(changes) {
+            if changed != 0 {
+                self.changed.insert(path);
+            }
+        }
+        Ok(())
     }
 
     fn scalar_output(&self, scalar: &S) -> Value {
@@ -424,17 +444,26 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
         let raw_value = raw_value.filter(|value| !value.is_null());
         match &selection.kind {
             SelectionKind::Scalar(_) | SelectionKind::Enum(_) => {
-                let scalar = match raw_value {
-                    Some(value) => value.scalar()?,
-                    None => S::from_json(Value::Null),
+                let notify = selection.self_selection_name() != "__typename";
+                let previous = match &cached_value {
+                    Some(CacheValue::Scalar(prev)) if notify => Some(prev),
+                    _ => None,
                 };
-                let changed = match cached_value {
-                    Some(CacheValue::Scalar(prev)) => prev != scalar,
-                    Some(_) => true,
-                    None => has_field,
+                let (scalar, queued) = match raw_value {
+                    Some(value) => value.scalar_for_comparison(previous)?,
+                    None => (S::from_json(Value::Null), false),
                 };
-                if changed && selection.self_selection_name() != "__typename" {
-                    self.changed.insert(field_ref_key.to_string());
+                if queued {
+                    self.comparison_paths.push(field_ref_key.to_owned());
+                } else if notify {
+                    let changed = match cached_value {
+                        Some(CacheValue::Scalar(prev)) => prev != scalar,
+                        Some(_) => true,
+                        None => has_field,
+                    };
+                    if changed {
+                        self.changed.insert(field_ref_key.to_owned());
+                    }
                 }
                 let output = self.scalar_output(&scalar);
                 parent_record.insert(field_cache_key.to_string(), CacheValue::Scalar(scalar));
@@ -598,7 +627,7 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             } else {
                 cached_items.as_mut().and_then(Iterator::next)
             };
-            let previous = if structural_changed {
+            let mut previous = if structural_changed {
                 None
             } else {
                 item_cached.as_ref().map(list_item_identity)
@@ -606,7 +635,15 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             let item_locator = list_locator.child_index(idx);
             let item_value = match &list_sel.of_kind {
                 SelectionKind::Scalar(_) | SelectionKind::Enum(_) => {
-                    let scalar = raw_item.scalar()?;
+                    let previous_scalar = match &previous {
+                        Some(ListItemIdentity::Scalar(value)) => Some(value),
+                        _ => None,
+                    };
+                    let (scalar, queued) = raw_item.scalar_for_comparison(previous_scalar)?;
+                    if queued {
+                        self.comparison_paths.push(field_ref_key.to_owned());
+                        previous = None;
+                    }
                     let output = self.scalar_output(&scalar);
                     new_cache_list.push(CacheValue::Scalar(scalar));
                     output

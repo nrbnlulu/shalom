@@ -75,6 +75,24 @@ pub trait JsonInput: Copy {
     fn list_len(self) -> anyhow::Result<Option<usize>>;
     fn item(self, index: usize) -> anyhow::Result<Self>;
     fn scalar(self) -> anyhow::Result<Self::Scalar>;
+    /// Retain the scalar and optionally queue its comparison against `previous`.
+    /// Hosts opting in must use the same equality as the corresponding scalar
+    /// field or list-item comparison.
+    fn scalar_for_comparison(
+        self,
+        _previous: Option<&Self::Scalar>,
+    ) -> anyhow::Result<(Self::Scalar, bool)> {
+        Ok((self.scalar()?, false))
+    }
+
+    /// Return a byte per queued comparison, in encounter order (1 = changed).
+    fn finish_comparisons(self, changes: &mut [u8]) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            changes.is_empty(),
+            "host did not resolve queued comparisons"
+        );
+        Ok(())
+    }
     fn string(self) -> anyhow::Result<Option<String>>;
     fn id(self) -> anyhow::Result<Option<String>>;
 }

@@ -14,6 +14,8 @@ typedef _Metadata = Int32 Function(
   Pointer<NativeFunction<_Resize>>,
 );
 typedef _Freeze = Handle Function(Handle, Pointer<Int8>);
+typedef _FreezeCompare = Handle Function(Handle, Handle, Handle, Pointer<Int8>);
+typedef _FinishComparisons = Int32 Function(Handle, Pointer<Uint8>, UintPtr);
 typedef _Unary = Handle Function(Handle);
 typedef _Equal = Bool Function(Handle, Handle);
 typedef _List = Handle Function(UintPtr);
@@ -32,6 +34,8 @@ final class _Callbacks extends Struct {
   external Pointer<NativeFunction<_List>> list;
   external Pointer<NativeFunction<_Set>> set;
   external Pointer<NativeFunction<_Unary>> object;
+  external Pointer<NativeFunction<_FreezeCompare>> freezeCompare;
+  external Pointer<NativeFunction<_FinishComparisons>> finishComparisons;
 
   static Pointer<_Callbacks> create(Arena arena) {
     final table = arena<_Callbacks>();
@@ -47,7 +51,12 @@ final class _Callbacks extends Struct {
       ..literal = Pointer.fromFunction<_Bytes>(_literal)
       ..list = Pointer.fromFunction<_List>(_list)
       ..set = Pointer.fromFunction<_Set>(_set)
-      ..object = Pointer.fromFunction<_Unary>(_object);
+      ..object = Pointer.fromFunction<_Unary>(_object)
+      ..freezeCompare = Pointer.fromFunction<_FreezeCompare>(_freezeCompare)
+      ..finishComparisons = Pointer.fromFunction<_FinishComparisons>(
+        _finishComparisons,
+        -1,
+      );
     return table;
   }
 
@@ -101,6 +110,38 @@ final class _Callbacks extends Struct {
     final result = snapshotJson(value);
     ok.value = 1;
     return result;
+  }
+
+  static Object? _freezeCompare(
+    Object? value,
+    Object old,
+    List<Object?> pairs,
+    Pointer<Int8> status,
+  ) {
+    // Collect during the retention callback; Rust never needs to populate a
+    // Dart argument list through a second round of FFI calls.
+    final stable = snapshotJson(value);
+    if (stable == null) {
+      status.value = 1;
+    } else {
+      pairs.add(old);
+      pairs.add(stable);
+      status.value = 2;
+    }
+    return stable;
+  }
+
+  static int _finishComparisons(
+    List<Object?> pairs,
+    Pointer<Uint8> changes,
+    int count,
+  ) {
+    if (pairs.length != count * 2) return -1;
+    final result = changes.asTypedList(count);
+    for (var i = 0; i < count; i++) {
+      result[i] = equalCacheValues(pairs[2 * i], pairs[2 * i + 1]) ? 0 : 1;
+    }
+    return 0;
   }
 
   static Object? _literal(Pointer<Uint8> bytes, int len) =>

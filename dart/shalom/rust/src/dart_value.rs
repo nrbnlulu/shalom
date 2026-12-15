@@ -30,6 +30,8 @@ pub(super) struct Callbacks {
     list: extern "C" fn(usize) -> Handle,
     set: extern "C" fn(Handle, usize, Handle) -> Handle,
     object: extern "C" fn(Handle) -> Handle,
+    freeze_compare: extern "C" fn(Handle, Handle, Handle, *mut i8) -> Handle,
+    finish_comparisons: extern "C" fn(Handle, *mut u8, usize) -> i32,
 }
 fn checked(handle: Handle) -> Result<Handle> {
     unsafe {
@@ -120,6 +122,7 @@ impl<'a> Scope<'a> {
             scope: self,
             node,
             typename: false,
+            comparisons: None,
         }
     }
     pub fn inspect(&self, v: &CacheValue<Scalar>) -> Result<Handle> {
@@ -142,8 +145,14 @@ pub(super) struct Cursor<'a> {
     scope: &'a Scope<'a>,
     node: Handle,
     typename: bool,
+    comparisons: Option<Handle>,
 }
 impl Cursor<'_> {
+    pub fn with_comparisons(mut self, comparisons: Option<Handle>) -> Self {
+        self.comparisons = comparisons;
+        self
+    }
+
     fn kind(self) -> i32 {
         (self.scope.api.kind)(self.node)
     }
@@ -214,16 +223,24 @@ impl JsonInput for Cursor<'_> {
         }
     }
     fn scalar(self) -> Result<Scalar> {
+        Ok(self.scalar_for_comparison(None)?.0)
+    }
+    fn scalar_for_comparison(self, previous: Option<&Scalar>) -> Result<(Scalar, bool)> {
         if self.typename
             && let Some(s) = self.string()?
         {
-            return Ok(Scalar::Native(Value::String(s)));
+            return Ok((Scalar::Native(Value::String(s)), false));
         }
         let mut ok = 0;
-        let value = checked((self.scope.api.freeze)(self.node, &mut ok))?;
-        ensure!(ok == 1, "Not a JSON value");
+        let value = checked(match (self.comparisons, previous) {
+            (Some(batch), Some(Scalar::Dart(old))) => {
+                (self.scope.api.freeze_compare)(self.node, old.local(), batch, &mut ok)
+            }
+            _ => (self.scope.api.freeze)(self.node, &mut ok),
+        })?;
+        ensure!(ok == 1 || ok == 2, "Not a JSON value");
         if unsafe { dart_sys::Dart_IsNull_DL.unwrap()(value) } {
-            return Ok(Scalar::Native(Value::Null));
+            return Ok((Scalar::Native(Value::Null), false));
         }
         let handle = unsafe { dart_sys::Dart_NewPersistentHandle_DL.unwrap()(value) };
         ensure!(!handle.is_null(), "Failed to retain Dart value");
@@ -231,11 +248,24 @@ impl JsonInput for Cursor<'_> {
         let live = counts.live.get() + 1;
         counts.live.set(live);
         counts.peak.set(live.max(counts.peak.get()));
-        Ok(Scalar::Dart(Rc::new(Leaf {
-            handle,
-            equal: self.scope.api.equal,
-            counts,
-        })))
+        Ok((
+            Scalar::Dart(Rc::new(Leaf {
+                handle,
+                equal: self.scope.api.equal,
+                counts,
+            })),
+            ok == 2,
+        ))
+    }
+    fn finish_comparisons(self, changes: &mut [u8]) -> Result<()> {
+        let batch = self
+            .comparisons
+            .ok_or_else(|| anyhow!("Missing comparison batch"))?;
+        ensure!(
+            (self.scope.api.finish_comparisons)(batch, changes.as_mut_ptr(), changes.len()) == 0,
+            "Could not resolve cache comparisons"
+        );
+        Ok(())
     }
 }
 impl JsonOutput<Scalar> for &Scope<'_> {

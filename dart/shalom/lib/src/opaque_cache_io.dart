@@ -16,6 +16,7 @@ typedef _Call = Handle Function(
   Pointer<Uint8>,
   UintPtr,
   Handle,
+  Handle,
   Pointer<NativeFunction<_Reply>>,
 );
 Object? _decodeReply(Pointer<Uint8> bytes, int length) =>
@@ -26,6 +27,7 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
     Pointer<Void>,
     Pointer<Uint8>,
     int,
+    Object?,
     Object?,
     Pointer<NativeFunction<_Reply>>,
   )
@@ -45,9 +47,10 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
               Pointer<Uint8>,
               int,
               Object?,
+              Object?,
               Pointer<NativeFunction<_Reply>>,
             )
-          >('shalom_callback_call'),
+          >('shalom_callback_call_batched'),
       _close = lib
           .lookupFunction<
             Void Function(Pointer<Void>),
@@ -80,6 +83,7 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
         p,
         bytes.length,
         data,
+        op == 'write' ? <Object?>[] : null,
         Pointer.fromFunction<_Reply>(_decodeReply),
       );
       if ((op == 'read' || op == 'partial' || op == 'entry') &&

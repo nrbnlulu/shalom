@@ -78,10 +78,12 @@ impl Owner {
                 .collect(),
         )
     }
-    fn write(&mut self, c: Command, data: Handle) -> Result<Value> {
+    fn write(&mut self, c: Command, data: Handle, _comparisons: Option<Handle>) -> Result<Value> {
         let vars = c.vars.as_ref();
         let scope = Scope::new(&self.callbacks, &self.counts);
         let root = scope.input(data);
+        #[cfg(not(target_family = "wasm"))]
+        let root = root.with_comparisons(_comparisons);
         Ok({
             if c.start < 0 {
                 let changed = self.runtime.write_operation_to_cache(
@@ -168,10 +170,9 @@ impl Owner {
             }
         })
     }
-    fn run(&mut self, c: Command, data: Handle) -> Result<Value> {
+    fn run(&mut self, c: Command) -> Result<Value> {
         let vars = c.vars.as_ref();
         Ok(match c.op.as_str() {
-            "write" => return self.write(c, data),
             "cancel" => {
                 self.stage = None;
                 Value::Null
@@ -266,8 +267,14 @@ enum Response {
     Host(Handle),
     Control(Value),
 }
-fn command(owner: &mut Owner, c: Command, data: Handle) -> Result<Response> {
+fn command(
+    owner: &mut Owner,
+    c: Command,
+    data: Handle,
+    comparisons: Option<Handle>,
+) -> Result<Response> {
     match c.op.as_str() {
+        "write" => owner.write(c, data, comparisons).map(Response::Control),
         "read" | "partial" => owner.read(c, data).map(Response::Host),
         "entry" => {
             let scope = Scope::new(&owner.callbacks, &owner.counts);
@@ -281,7 +288,7 @@ fn command(owner: &mut Owner, c: Command, data: Handle) -> Result<Response> {
             }?;
             Ok(Response::Host(value))
         }
-        _ => Ok(Response::Control(owner.run(c, data)?)),
+        _ => Ok(Response::Control(owner.run(c)?)),
     }
 }
 #[cfg(not(target_family = "wasm"))]
@@ -290,20 +297,21 @@ use std::{
     slice,
 };
 #[cfg(not(target_family = "wasm"))]
-// The data handle is valid for this synchronous call only. Staged writes
+// The data and comparison handles are valid for this synchronous call only. Staged writes
 // re-borrow the immutable Dart snapshot for each window.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shalom_callback_call(
+unsafe extern "C" fn shalom_callback_call_batched(
     owner: *mut Owner,
     text: *const u8,
     len: usize,
     data: Handle,
+    comparisons: Handle,
     reply: Reply,
 ) -> Handle {
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Handle> {
         let c: Command = serde_json::from_slice(unsafe { slice::from_raw_parts(text, len) })?;
         let owner = unsafe { &mut *owner };
-        match command(owner, c, data)? {
+        match command(owner, c, data, Some(comparisons))? {
             Response::Host(value) => Ok(value),
             Response::Control(value) => {
                 let bytes = serde_json::to_vec(&(true, value))?;
@@ -337,7 +345,7 @@ mod browser {
             }
         }
         pub fn command(&mut self, text: &str, data: u32) -> Result<JsValue, JsError> {
-            match super::command(&mut self.owner, serde_json::from_str(text)?, data)
+            match super::command(&mut self.owner, serde_json::from_str(text)?, data, None)
                 .map_err(|e| JsError::new(&e.to_string()))?
             {
                 Response::Host(slot) => Ok(slot.into()),

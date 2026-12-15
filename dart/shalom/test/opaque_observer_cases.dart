@@ -57,6 +57,50 @@ void opaqueObserverCases() {
     );
   });
 
+  test('batched comparisons invalidate only the field that changed', () async {
+    final client = create(
+      _NeverLink(),
+      schema: 'type Query { title: String!, scores: [Float]! }',
+    );
+    client.registerOperation(document: 'query Write { title scores }');
+    client.registerOperation(document: 'query Watch { scores }');
+    Future<void> write(String title, double score) => client.writeJsonOperation(
+      name: 'Write',
+      data: {'title': title, 'scores': [1.0, null, score]},
+    );
+
+    await write('original', -0.0);
+    final initial = Completer<void>();
+    final changed = Completer<void>();
+    final scores = <double>[];
+    final subscription = client
+        .request<_TestData>(
+          name: 'Watch',
+          decoder: _tdJson,
+          executionPolicy: .cacheFirst,
+        )
+        .listen((event) {
+          if (event is GraphQLData<_TestData>) {
+            scores.add((event.data['scores'] as List).last as double);
+            if (scores.length == 1) initial.complete();
+            if (!scores.last.isNegative && !changed.isCompleted) {
+              changed.complete();
+            }
+          }
+        });
+    addTearDown(subscription.cancel);
+    await initial.future.timeout(const Duration(seconds: 3));
+    await write('different title', -0.0);
+    await Future<void>.delayed(Duration.zero);
+    expect(scores, hasLength(1));
+    expect(scores.first.isNegative, isTrue);
+
+    await write('different title', 0.0);
+    await changed.future.timeout(const Duration(seconds: 3));
+    expect(scores, hasLength(2));
+    expect(scores.last.isNegative, isFalse);
+  });
+
   test('a commit invalidates a one-shot projection even without a watch notification', () async {
     final client = create(_NeverLink());
     client.registerOperation(document: 'query TypeName { __typename }');
