@@ -490,6 +490,34 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     refetch: autoRefetch,
   );
 
+  /// Stream a registered operation directly from the link without reading or
+  /// writing the cache. Use this when the caller must validate incoming data
+  /// before committing it. The caller owns cancellation and retry.
+  Stream<GraphQLResponse<T>> requestUncached<T>({
+    required String name,
+    required T Function(JsonObject) decoder,
+    JsonObject? variables,
+  }) async* {
+    _live();
+    yield* _link.request(request: _cache.requestFor(name, variables)).map((
+      event,
+    ) {
+      return switch (_response(event)) {
+        GraphQLData(:final data, :final errors, :final extensions) =>
+          GraphQLData(
+            data: decoder(data),
+            errors: errors,
+            extensions: extensions,
+          ),
+        GraphQLError(:final errors, :final extensions) => GraphQLError(
+          errors: errors,
+          extensions: extensions,
+        ),
+        LinkExceptionResponse(:final errors) => LinkExceptionResponse(errors),
+      };
+    });
+  }
+
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
     required rs_runtime.ObservedRefInput ref,
     required T Function(ShalomJsonValue) decoder,

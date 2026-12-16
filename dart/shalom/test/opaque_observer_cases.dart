@@ -38,6 +38,54 @@ void opaqueObserverCases() {
     return c;
   }
 
+  test(
+    'uncached requests deliver data without writing shared entities',
+    () async {
+      final link = _ControlledLink();
+      final client = create(
+        link,
+        schema: '''
+      type Query { item: Item! }
+      type Subscription { updates: Item! }
+      type Item { id: ID!, title: String! }
+      ''',
+      );
+      client.registerOperation(
+        document: 'query ItemQuery { item { id title } }',
+      );
+      client.registerOperation(
+        document: 'subscription Updates { updates { id title } }',
+      );
+      final current = {
+        'item': {'id': '1', 'title': 'Current'},
+      };
+      await client.writeJsonOperation(name: 'ItemQuery', data: current);
+
+      final responses = StreamIterator(
+        client.requestUncached(name: 'Updates', decoder: (data) => data),
+      );
+      addTearDown(responses.cancel);
+      final first = responses.moveNext();
+      await link.waitForCalls(1);
+      final stale = {
+        'updates': {'id': '1', 'title': 'Stale'},
+      };
+      link.streams.single.add(
+        GraphQLData(data: DartGraphQLLinkPayload(data: stale)),
+      );
+      expect(await first, isTrue);
+      expect(
+        responses.current,
+        isA<GraphQLData<JsonObject>>().having((e) => e.data, 'data', stale),
+      );
+      expect(await client.readJsonOperation(name: 'ItemQuery'), current);
+      expect(await client.readJsonOperation(name: 'Updates'), isNull);
+      final next = responses.moveNext();
+      await link.streams.single.close();
+      expect(await next, isFalse);
+    },
+  );
+
   test('a list delta publishes only committed changes to scoped and shared watchers', () async {
     final client = create(
       _NeverLink(),
