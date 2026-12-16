@@ -45,7 +45,7 @@ class _PendingWrite {
     this.delivery,
   });
   final String name;
-  final JsonObject data;
+  final Object data;
   final JsonObject? variables;
   final int length;
   final bool Function()? current;
@@ -56,7 +56,8 @@ class _PendingWrite {
 }
 
 abstract interface class CacheBridge {
-  Object? call(String command, String op, JsonObject? data);
+  Object prepareStagedWrite(JsonObject data);
+  Object? call(String command, String op, Object? data, {int? start});
   void dispose();
 }
 
@@ -89,7 +90,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     int? start,
     int? end,
     bool? last,
-    JsonObject? data,
+    Object? data,
   }) {
     final text = jsonEncode({
       'op': op,
@@ -101,7 +102,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       'end': ?end,
       'last': ?last,
     });
-    return _bridge.call(text, op, data);
+    return _bridge.call(text, op, data, start: start);
   }
 
   Object? _project(Object? node, {required bool freeze}) =>
@@ -283,7 +284,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _commit(
     String name,
-    JsonObject data,
+    Object data,
     JsonObject? vars,
     String? anchor,
     int start,
@@ -330,12 +331,11 @@ final class _OpaqueCache implements OpaqueCacheApi {
     late final _PendingWrite pending;
     try {
       // Take ownership before the first yield: callers may mutate the original.
-      final stable = immutableCacheData(data);
       pending = _PendingWrite(
         name: name,
-        data: stable,
+        data: _bridge.prepareStagedWrite(data),
         variables: snapshotJson(variables) as JsonObject?,
-        length: (stable.values.single as List).length,
+        length: root.length,
         current: current,
         delivery: delivery,
       );

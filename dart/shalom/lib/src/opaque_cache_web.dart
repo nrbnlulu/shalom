@@ -32,7 +32,10 @@ class WebCacheBridge implements CacheBridge {
     );
   }
   @override
-  Object? call(String text, String op, JsonObject? data) {
+  Object prepareStagedWrite(JsonObject data) => immutableCacheData(data);
+
+  @override
+  Object? call(String text, String op, Object? data, {int? start}) {
     try {
       final result = _owner.command(text, _host.slot(data));
       return result.isA<JSNumber>()

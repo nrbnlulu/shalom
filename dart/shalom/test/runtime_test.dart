@@ -278,21 +278,29 @@ void main() {
       );
       final scalar = <String, dynamic>{
         'nested': [null, 1, 1.0, 'א\u0000'],
+        '\u0000': {'id': -0.0, '__typename': 'not a normalized object'},
       };
       final rows = List.generate(
-        300,
+        600,
         (i) => {
-          'id': '$i',
+          'id': i == 259 ? 'surrogate\uD800' : '$i',
           'payload': scalar,
           'scores': [-0.0],
         },
       );
       await client.writeJsonOperation(name: 'Many', data: {'nodes': rows});
       scalar['nested'] = false;
+      (scalar['\u0000'] as JsonObject)['id'] = 1.0;
       final first = (await client.readJsonOperation(name: 'Many'))!['nodes'];
       expect(first[260]['payload']['nested'], [null, 1, 1.0, 'א\u0000']);
       expect(first[260]['payload']['nested'][1], isA<int>());
       expect(first[260]['payload']['nested'][2], isA<double>());
+      expect(first[259]['id'], 'surrogate\uD800');
+      expect(first[260]['payload']['\u0000']['id'].isNegative, isTrue);
+      expect(
+        first[260]['payload']['\u0000']['__typename'],
+        'not a normalized object',
+      );
       await client.writeJsonOperation(
         name: 'One',
         data: {

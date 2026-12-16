@@ -24,11 +24,19 @@ use std::{
 flutter_rust_bridge::frb_generated_rust_opaque_dart2rust!();
 
 use crate::dart_value::Handle;
+#[cfg(not(target_family = "wasm"))]
+use crate::dart_value::PackedInput;
 use crate::dart_value::{Callbacks, Counts, Scalar, Scope};
 #[cfg(not(target_family = "wasm"))]
 type Reply = extern "C" fn(*const u8, usize) -> Handle;
 type Cache = NormalizedCache<Scalar>;
+#[cfg(not(target_family = "wasm"))]
+type WriteInput = Option<PackedInput>;
+#[cfg(target_family = "wasm")]
+type WriteInput = Handle;
 struct Stage {
+    #[cfg(not(target_family = "wasm"))]
+    input: PackedInput,
     cache: Cache,
     changed: HashSet<String>,
 }
@@ -78,12 +86,17 @@ impl Owner {
                 .collect(),
         )
     }
-    fn write(&mut self, c: Command, data: Handle) -> Result<Value> {
+    fn write(&mut self, c: Command, data: WriteInput) -> Result<Value> {
         let vars = c.vars.as_ref();
         let scope = Scope::new(&self.callbacks, &self.counts);
+        #[cfg(target_family = "wasm")]
         let root = scope.input(data);
         Ok({
             if c.start < 0 {
+                #[cfg(not(target_family = "wasm"))]
+                let input = data.ok_or_else(|| anyhow!("Missing packed input"))?;
+                #[cfg(not(target_family = "wasm"))]
+                let root = input.cursor(&scope);
                 let changed = self.runtime.write_operation_to_cache(
                     &mut self.cache,
                     &c.name,
@@ -96,6 +109,8 @@ impl Owner {
             } else {
                 if c.start == 0 {
                     self.stage = Some(Stage {
+                        #[cfg(not(target_family = "wasm"))]
+                        input: data.ok_or_else(|| anyhow!("Missing packed input"))?,
                         cache: self.cache.clone(),
                         changed: HashSet::new(),
                     })
@@ -104,6 +119,8 @@ impl Owner {
                     .stage
                     .as_mut()
                     .ok_or_else(|| anyhow!("Missing stage"))?;
+                #[cfg(not(target_family = "wasm"))]
+                let root = stage.input.cursor(&scope);
                 stage.changed.extend(self.runtime.write_operation_window(
                     &mut stage.cache,
                     &c.name,
@@ -162,16 +179,15 @@ impl Owner {
                 *old = deps;
             }
             if complete || c.op == "partial" {
-                result.data
+                scope.resolve_output(result.data)?
             } else {
                 null
             }
         })
     }
-    fn run(&mut self, c: Command, data: Handle) -> Result<Value> {
+    fn run(&mut self, c: Command) -> Result<Value> {
         let vars = c.vars.as_ref();
         Ok(match c.op.as_str() {
-            "write" => return self.write(c, data),
             "cancel" => {
                 self.stage = None;
                 Value::Null
@@ -250,7 +266,7 @@ fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
 }
 #[cfg(not(target_family = "wasm"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shalom_callback_open(
+unsafe extern "C" fn shalom_packed_cache_open(
     runtime: usize,
     grace: u64,
     callbacks: *const Callbacks,
@@ -272,16 +288,18 @@ fn command(owner: &mut Owner, c: Command, data: Handle) -> Result<Response> {
         "entry" => {
             let scope = Scope::new(&owner.callbacks, &owner.counts);
             let value = match owner.cache.get(&c.name) {
-                Some(m) => (&scope).object(
-                    m.iter()
-                        .map(|(k, v)| Ok((k.clone(), scope.inspect(v)?)))
-                        .collect::<Result<_>>()?,
+                Some(m) => scope.resolve_output(
+                    (&scope).object(
+                        m.iter()
+                            .map(|(k, v)| Ok((k.clone(), scope.inspect(v)?)))
+                            .collect::<Result<_>>()?,
+                    )?,
                 ),
                 None => Ok(data),
             }?;
             Ok(Response::Host(value))
         }
-        _ => Ok(Response::Control(owner.run(c, data)?)),
+        _ => Ok(Response::Control(owner.run(c)?)),
     }
 }
 #[cfg(not(target_family = "wasm"))]
@@ -290,20 +308,37 @@ use std::{
     slice,
 };
 #[cfg(not(target_family = "wasm"))]
-// The data handle is valid for this synchronous call only. Staged writes
-// re-borrow the immutable Dart snapshot for each window.
+// The tree bytes and Dart handle are borrowed only during this call.
+// A staged write owns the decoded tree and the retained input chunks.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shalom_callback_call(
+unsafe extern "C" fn shalom_packed_cache_call(
     owner: *mut Owner,
     text: *const u8,
     len: usize,
-    data: Handle,
+    tree: *const u8,
+    tree_len: usize,
+    values: Handle,
     reply: Reply,
 ) -> Handle {
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Handle> {
         let c: Command = serde_json::from_slice(unsafe { slice::from_raw_parts(text, len) })?;
         let owner = unsafe { &mut *owner };
-        match command(owner, c, data)? {
+        let response = if c.op == "write" {
+            let input = if tree_len > 0 {
+                let scope = Scope::new(&owner.callbacks, &owner.counts);
+                Some(PackedInput::new(
+                    &scope,
+                    unsafe { slice::from_raw_parts(tree, tree_len) },
+                    values,
+                )?)
+            } else {
+                None
+            };
+            Response::Control(owner.write(c, input)?)
+        } else {
+            command(owner, c, values)?
+        };
+        match response {
             Response::Host(value) => Ok(value),
             Response::Control(value) => {
                 let bytes = serde_json::to_vec(&(true, value))?;
@@ -337,9 +372,13 @@ mod browser {
             }
         }
         pub fn command(&mut self, text: &str, data: u32) -> Result<JsValue, JsError> {
-            match super::command(&mut self.owner, serde_json::from_str(text)?, data)
-                .map_err(|e| JsError::new(&e.to_string()))?
-            {
+            let c: Command = serde_json::from_str(text)?;
+            let response = if c.op == "write" {
+                self.owner.write(c, data).map(Response::Control)
+            } else {
+                super::command(&mut self.owner, c, data)
+            };
+            match response.map_err(|e| JsError::new(&e.to_string()))? {
                 Response::Host(slot) => Ok(slot.into()),
                 Response::Control(value) => Ok(serde_json::to_string(&value)?.into()),
             }

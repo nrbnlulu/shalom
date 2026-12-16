@@ -74,6 +74,9 @@ pub(super) struct Scope<'a> {
     counts: &'a Rc<Counts>,
 }
 impl<'a> Scope<'a> {
+    pub fn resolve_output(&self, value: Handle) -> Result<Handle> {
+        Ok(value)
+    }
     pub fn new(host: &'a Function, counts: &'a Rc<Counts>) -> Self {
         Self { host, counts }
     }
