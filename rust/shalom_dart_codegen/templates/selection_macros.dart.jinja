@@ -111,6 +111,12 @@ null
             {% else %}
                 {{ scalar_impl }}.deserialize({{ value_symbol }})
             {% endif %}
+        {% elif selection.concrete_type.name == "Float" %}
+            {% if is_optional %}
+                ({{ value_symbol }} as num?)?.toDouble()
+            {% else %}
+                ({{ value_symbol }} as num).toDouble()
+            {% endif %}
         {% else %}
             {% if is_optional %}
                 {{ value_symbol }} as {{ dart_type_for_scalar_name(selection.concrete_type.name) }}?

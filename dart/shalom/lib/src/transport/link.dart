@@ -13,11 +13,45 @@ import '../shalom_core_base.dart'
         Request,
         RequestMeta,
         ShalomJsonValueAccess,
+        shalomJsonValue,
         ShalomTransportException;
 
 /// The representation of a GraphQL response emitted by a transport link.
 sealed class GraphQLLinkPayload {
   const GraphQLLinkPayload();
+
+  GraphQLResponse<JsonObject> toJsonResponse() => switch (this) {
+    RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
+      json,
+      (value) => value,
+    ),
+    DartGraphQLLinkPayload(:final data, :final errors, :final extensions) =>
+      GraphQLData(data: data, errors: errors, extensions: extensions),
+    ParsedGraphQLLinkPayload(:final response) => _decodeTypedResponse(
+      response,
+      (value) => value,
+    ),
+  };
+}
+
+/// Already parsed Dart response data. The owner can normalize this graph
+/// directly, without encoding it as transport bytes or recursive FRB values.
+final class DartGraphQLLinkPayload extends ParsedGraphQLLinkPayload {
+  final JsonObject data;
+  final List<JsonObject>? errors;
+  final JsonObject? extensions;
+  const DartGraphQLLinkPayload({
+    required this.data,
+    this.errors,
+    this.extensions,
+  }) : super._dartData();
+  @override
+  rs_runtime.GraphQlResponseInput get response =>
+      rs_runtime.GraphQlResponseInput.data(
+        data: shalomJsonValue(data),
+        errors: errors?.map(shalomJsonValue).toList(),
+        extensions: extensions == null ? null : shalomJsonValue(extensions),
+      );
 }
 
 /// A raw GraphQL-over-HTTP response body.
@@ -34,6 +68,10 @@ final class ParsedGraphQLLinkPayload extends GraphQLLinkPayload {
   const ParsedGraphQLLinkPayload({
     required rs_runtime.GraphQlResponseInput this._response,
   }) : bufferedResponse = null;
+
+  const ParsedGraphQLLinkPayload._dartData()
+    : _response = null,
+      bufferedResponse = null;
 
   const ParsedGraphQLLinkPayload.buffered({
     required rs_runtime.BufferedGraphQlResponse response,
@@ -70,24 +108,7 @@ class ShalomClient {
           .listen(
             (response) {
               if (controller.isClosed) return;
-
-              switch (response) {
-                case GraphQLData(:final data):
-                  controller.add(switch (data) {
-                    RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
-                      json,
-                      meta.parseFn,
-                    ),
-                    ParsedGraphQLLinkPayload(:final response) =>
-                      _decodeTypedResponse(response, meta.parseFn),
-                  });
-                case GraphQLError(:final errors, :final extensions):
-                  controller.add(
-                    GraphQLError(errors: errors, extensions: extensions),
-                  );
-                case LinkExceptionResponse(:final errors):
-                  controller.add(LinkExceptionResponse(errors));
-              }
+              controller.add(_decodeLinkResponse(response, meta.parseFn));
             },
             onError: (error) {
               if (!controller.isClosed) {
@@ -117,27 +138,35 @@ class ShalomClient {
       request: meta.request,
       headers: headers,
     )) {
-      switch (res) {
-        case GraphQLData(:final data):
-          return switch (data) {
-            RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
-              json,
-              meta.parseFn,
-            ),
-            ParsedGraphQLLinkPayload(:final response) => _decodeTypedResponse(
-              response,
-              meta.parseFn,
-            ),
-          };
-        case GraphQLError(:final errors, :final extensions):
-          return GraphQLError(errors: errors, extensions: extensions);
-        case LinkExceptionResponse(:final errors):
-          return LinkExceptionResponse(errors);
-      }
+      return _decodeLinkResponse(res, meta.parseFn);
     }
     throw Exception("Stream closed without emitting a response");
   }
 }
+
+GraphQLResponse<T> _decodeLinkResponse<T>(
+  GraphQLResponse<GraphQLLinkPayload> response,
+  T Function(JsonObject) decoder,
+) => switch (response) {
+  GraphQLData(data: DartGraphQLLinkPayload payload) => GraphQLData(
+    data: decoder(payload.data),
+    errors: response.errors ?? payload.errors,
+    extensions: response.extensions ?? payload.extensions,
+  ),
+  GraphQLData(data: RawGraphQLLinkPayload(:final json)) => _decodeRawResponse(
+    json,
+    decoder,
+  ),
+  GraphQLData(data: ParsedGraphQLLinkPayload payload) => _decodeTypedResponse(
+    payload.response,
+    decoder,
+  ),
+  GraphQLError(:final errors, :final extensions) => GraphQLError(
+    errors: errors,
+    extensions: extensions,
+  ),
+  LinkExceptionResponse(:final errors) => LinkExceptionResponse(errors),
+};
 
 GraphQLResponse<T> _decodeTypedResponse<T>(
   rs_runtime.GraphQlResponseInput response,
@@ -180,19 +209,42 @@ GraphQLResponse<T> _decodeRawResponse<T>(
   String raw,
   T Function(JsonObject) decoder,
 ) {
-  final response = jsonDecode(raw);
+  return _decodeEnvelope(jsonDecode(raw), (data, _, _) => decoder(data));
+}
+
+/// Decode once at the transport edge. A JSON-aware HTTP adapter may supply
+/// its already decoded object instead of serializing it back to text.
+GraphQLResponse<GraphQLLinkPayload> decodedLinkResponse(Object? body) =>
+    _decodeEnvelope(
+      body is String ? jsonDecode(body) : body,
+      (data, errors, extensions) => DartGraphQLLinkPayload(
+        data: data,
+        errors: errors,
+        extensions: extensions,
+      ),
+    );
+
+GraphQLResponse<T> _decodeEnvelope<T>(
+  Object? response,
+  T Function(JsonObject, List<JsonObject>?, JsonObject?) decoder,
+) {
   if (response is! Map<String, dynamic>) {
     throw const FormatException('GraphQL response must be a JSON object');
   }
-  final errors = switch (response['errors']) {
-    final List<dynamic> values => values.cast<JsonObject>(),
-    _ => null,
-  };
-  final extensions = response['extensions'] as JsonObject?;
+  final rawErrors = response['errors'];
+  if (rawErrors != null &&
+      (rawErrors is! List || rawErrors.any((value) => value is! JsonObject))) {
+    throw const FormatException('GraphQL errors must be a list of objects');
+  }
+  final errors = (rawErrors as List?)?.cast<JsonObject>();
+  final extensions = response['extensions'];
+  if (extensions != null && extensions is! JsonObject) {
+    throw const FormatException('GraphQL extensions must be an object');
+  }
   final data = response['data'];
   if (data is JsonObject) {
     return GraphQLData(
-      data: decoder(data),
+      data: decoder(data, errors, extensions as JsonObject?),
       errors: errors,
       extensions: extensions,
     );

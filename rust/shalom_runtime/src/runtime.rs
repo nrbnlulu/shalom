@@ -12,7 +12,7 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_stream::{Stream, StreamExt};
 
 use shalom_core::context::SharedShalomGlobalContext;
-use shalom_core::entrypoint::{parse_document, parse_schema, register_fragments_from_document};
+use shalom_core::entrypoint::{parse_schema, register_fragments_from_document};
 use shalom_core::operation::context::{ExecutableContext, SharedOpCtx};
 use shalom_core::operation::fragments::SharedFragmentContext;
 use shalom_core::shalom_config::ShalomConfig;
@@ -432,65 +432,37 @@ impl ShalomRuntime {
     // Registration
     // -----------------------------------------------------------------------
 
-    /// Pre-register an operation SDL by name. Must be called before `request`.
     pub fn register_operation(&self, document: &str) -> anyhow::Result<SharedOpCtx> {
-        let path = PathBuf::from("registered.graphql");
-        register_fragments_from_document(&self.engine.global_ctx(), document, &path, true)?;
-        let operations = parse_document(&self.engine.global_ctx(), document, &path)?;
-        if operations.is_empty() {
-            return Err(anyhow::anyhow!("no operations found in document"));
-        }
-        let is_overwrite = operations
-            .keys()
-            .any(|name| self.engine.global_ctx().operation_exists(name));
-        let mut result = None;
-        for (name, op_ctx) in &operations {
-            self.engine
-                .global_ctx()
-                .register_operations(std::iter::once((name.clone(), op_ctx.clone())).collect());
-            result = Some(op_ctx.clone());
-        }
-        if is_overwrite {
-            self.invalidate_cache();
-        }
-        result.ok_or_else(|| anyhow::anyhow!("no operations registered"))
+        self.update_registry(|r| r.register_operation(document))
     }
-
-    /// Pre-register a fragment SDL by name. Must be called before `observe_fragment`.
     pub fn register_fragment(&self, document: &str) -> anyhow::Result<()> {
-        let path = PathBuf::from("registered_fragment.graphql");
-        let is_overwrite = is_fragment_overwrite(&self.engine.global_ctx(), document);
-        register_fragments_from_document(&self.engine.global_ctx(), document, &path, true)?;
-        if is_overwrite {
-            self.invalidate_cache();
-        }
-        Ok(())
+        self.update_registry(|r| r.register_fragment(document))
     }
-
-    /// Replace the GraphQL schema with a freshly parsed one.
-    ///
-    /// Clears all registered operations and fragments (they will be re-registered
-    /// by the hot-reload `registerShalomDefinitions` call that follows) and
-    /// invalidates the cache so widgets restart with fresh data.
     pub fn reload_schema(&self, schema_sdl: &str) -> anyhow::Result<()> {
-        let new_schema_ctx = parse_schema(schema_sdl)?;
-        let config = shalom_core::shalom_config::ShalomConfig::default();
-        let new_global_ctx = shalom_core::context::ShalomGlobalContext::new(
-            new_schema_ctx,
-            config,
-            std::path::PathBuf::from("schema.graphql"),
-        );
-        self.engine.replace_global_ctx(new_global_ctx);
-        self.invalidate_cache();
-        Ok(())
+        self.update_registry(|r| r.reload_schema(schema_sdl))
     }
-
+    fn update_registry<T>(
+        &self,
+        update: impl FnOnce(&crate::CacheRegistry) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let before = self.cache_generation();
+        let result = update(self.engine.registry());
+        if before != self.cache_generation() {
+            self.clear_cache_state();
+        }
+        result
+    }
     /// Clear the normalized cache and close all active subscriptions.
     ///
     /// Dropping each `SubscriptionState` drops its sender, which closes the
     /// unbounded channel. The Dart side's `onDone` fires, and generated widgets
     /// call `_subscribe()` again to restart with fresh data.
     pub fn invalidate_cache(&self) {
+        self.engine.registry().advance_generation();
+        self.clear_cache_state();
+    }
+
+    fn clear_cache_state(&self) {
         self.cache().lock().clear();
         let removed: Vec<SubscriptionState> = {
             let mut manager = self.subscriptions.lock();
@@ -501,6 +473,10 @@ impl ShalomRuntime {
             state.cancel.notify_one();
         }
         drop(removed);
+    }
+
+    pub fn cache_generation(&self) -> u64 {
+        self.engine.registry().cache_generation()
     }
 
     // -----------------------------------------------------------------------
@@ -965,6 +941,11 @@ impl ShalomRuntime {
         Ok(id)
     }
 
+    /// Keep the optimistic result and discard this ID's rollback snapshot.
+    pub fn release_optimistic(&self, id: OptimisticWriteId) {
+        self.optimistic_writes.lock().remove(&id);
+    }
+
     /// Undo a previous `write_optimistic` call: restores all snapshotted cache
     /// keys to their pre-write values and notifies affected subscribers.
     /// No-op if `id` is not found (already rolled back or never written).
@@ -1195,6 +1176,54 @@ impl ShalomRuntime {
         }
     }
 
+    /// Read a caller-owned cache using this runtime's registered operation.
+    /// The caller controls the lifetime and threading of its scalar storage.
+    pub fn read_operation_from_cache<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &NormalizedCache<S>,
+        op_name: &str,
+        anchor: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        output: S::Output<'a>,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<
+        crate::read::ReadResult<<S::Output<'a> as crate::json_value::JsonOutput<S>>::Value>,
+    > {
+        self.engine
+            .registry()
+            .read_operation_from_cache(cache, op_name, anchor, variables, output, plans)
+    }
+
+    /// Normalize into a caller-owned cache without building a response tree.
+    pub fn write_operation_to_cache<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        op_name: &str,
+        anchor: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        input: S::Input<'a>,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<HashSet<String>> {
+        self.engine
+            .registry()
+            .write_operation_to_cache(cache, op_name, anchor, variables, input, plans)
+    }
+
+    /// Normalize one absolute list window into an unpublished staging cache.
+    pub fn write_operation_window<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+        input: S::Input<'a>,
+        range: std::ops::Range<usize>,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<HashSet<String>> {
+        self.engine
+            .registry()
+            .write_operation_window(cache, name, variables, input, range, plans)
+    }
+
     /// Normalize [data] into the cache for [op_name] and notify all affected
     /// subscribers.  Unlike `write_optimistic`, this write is permanent and
     /// cannot be rolled back.
@@ -1322,16 +1351,22 @@ impl ShalomRuntime {
 
     /// Look up a pre-registered (or remembered) operation by name.
     pub fn operation_by_name(&self, name: &str) -> anyhow::Result<SharedOpCtx> {
-        self.engine.global_ctx().get_operation(name).ok_or_else(|| {
-            anyhow::anyhow!("operation '{name}' not registered — call registerOperation first")
-        })
+        self.engine.registry().operation_by_name(name)
+    }
+
+    pub fn evict_from_cache<S: crate::json_value::ShalomCacheValue>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+    ) -> anyhow::Result<HashSet<String>> {
+        self.engine
+            .registry()
+            .evict_from_cache(cache, name, variables)
     }
 
     fn fragment_by_name(&self, name: &str) -> anyhow::Result<SharedFragmentContext> {
-        self.engine
-            .global_ctx()
-            .get_fragment(name)
-            .ok_or_else(|| anyhow::anyhow!("fragment '{name}' not registered"))
+        self.engine.registry().fragment_by_name(name)
     }
 
     /// Read the entity at [entity_key] through [fragment_name]'s selection set.
@@ -1646,24 +1681,6 @@ fn observed_ref_from_json_object(map: &Map<String, Value>) -> Option<(String, St
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// Returns true if `document` contains any fragment whose name is already
-/// registered in `ctx`.  Used to decide whether to invalidate the cache on
-/// hot-reload re-registration.
-fn is_fragment_overwrite(
-    ctx: &shalom_core::context::SharedShalomGlobalContext,
-    document: &str,
-) -> bool {
-    // Quick text scan: fragment definitions start with `fragment <Name>`.
-    // We don't need full parsing here — a false positive (rare) just causes an
-    // extra (harmless) cache clear; a false negative would leave stale data.
-    for token in document.split_whitespace() {
-        if ctx.fragment_exists(token) {
-            return true;
-        }
-    }
-    false
-}
 
 fn subscription_refs_for_result(result: &crate::read::ReadResult) -> HashSet<String> {
     if result.missing_refs.is_empty() {

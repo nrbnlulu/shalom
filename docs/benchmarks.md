@@ -1,5 +1,52 @@
 # Benchmarks
 
+## Opaque-only callbacks versus #184
+
+After removing the FRB codec cache, this branch uses FFI on native and
+Dart–JS/Wasm interop in browsers. The parent (#184, `83aa632`) uses opaque
+batches on native with `--batch` and the old FRB/serde cache on web. No
+50 ms batching or dataloader was enabled on either revision.
+
+| Median write to last of ten watchers | Items | #184 | Opaque-only |
+|---|---:|---:|---:|
+| Native AOT | 1,000 | 11.15 ms | 11.51 ms |
+| Native AOT | 10,000 | 192.47 ms | 173.96 ms |
+| Chromium (dart2js + Rust Wasm) | 1,000 | 158.40 ms | 50.00 ms |
+| Chromium (dart2js + Rust Wasm) | 10,000 | 2,030.45 ms | 491.55 ms |
+
+Both checkouts built from source with the same stock Dart 3.15.0-118.1.beta,
+release Rust, Linux x64 / Core Ultra 7 255HX, CPUs 0–7. Four fresh processes
+per arm, alternating order. Each write changes the first title in a full
+nested response; every watcher must receive that revision exactly once.
+Native: three warm-ups and ten measured updates per size. Chromium 159:
+three warm-ups and five measured updates per size, same browser benchmark
+source copied into both checkouts. Values are medians of process medians;
+compare within a platform, not across the two different compilers/harnesses.
+At 10,000 items, native p95 longest timer gap was 107.96 ms on #184 and
+94.76 ms here (median of four run-level p95s). No browser timer probe was
+included. These are cache-delivery times, not UI frame times or app input latency.
+The T5HOB burst replay has not been run on this revision.
+
+From the repository root, build and run the native benchmark:
+
+```bash
+cargo build --locked --release -j 2 -p shalom_ffi
+lib="$PWD/target/release/libshalom_ffi.so"
+cd dart/shalom
+dart pub get
+dart compile aot-snapshot benchmark/opaque_batch.dart -o /tmp/cache.aot
+BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=10 \
+  dartaotruntime /tmp/cache.aot "$lib"  # append --batch on #184 only
+```
+
+For the browser benchmark, build the matching Wasm module with
+`task build:web OUTPUT=dart/shalom/benchmark/pkg`, then run
+`dart test -p chrome benchmark/browser_delivery.dart` from `dart/shalom`.
+The [raw samples](../benchmarks/codspeed/opaque_only_comparison.jsonl) include
+backend selection, per-update delivery times and native timer gaps.
+
+## Dart client CI measurements
+
 The **Dart client** CodSpeed job measures elapsed time from a changed write
 through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
 compiles Shalom and the Dart fixture ahead of time, starts a client per size,
@@ -13,6 +60,8 @@ the p95 of the longest gap seen by a 1 ms isolate timer during each write.
 These two diagnostics come from Dart itself. They are separate from the
 CodSpeed walltime measurement, which includes the pipe round trip. The Rust
 CPU simulation job continues to measure normalization and reads in isolation.
+
+## Ferry comparison
 
 This page compares Shalom's Rust normalized cache with the normalized cache
 of [Ferry](https://github.com/gql-dart/ferry) (`ferry_cache`), the most widely

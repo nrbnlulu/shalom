@@ -8,6 +8,8 @@ import 'package:shalom/src/rust/api/ws.dart' as rs_ws;
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
+part 'opaque_observer_cases.dart';
+
 JsonObject _json(ShalomJsonValue value) => value.toJsonValue() as JsonObject;
 
 /// [request]/[subscribeToFragment] require a [StreamCompat] type argument;
@@ -17,6 +19,19 @@ class _TestData extends MapView<String, dynamic> implements StreamCompat {
 }
 
 _TestData _tdJson(ShalomJsonValue value) => _TestData(_json(value));
+
+class _ChangeName implements MutationInterface {
+  final String value;
+  const _ChangeName(this.value);
+  @override
+  String operation$Name() => 'ChangeName';
+  @override
+  JsonObject toJson() => {
+    'edit': {'id': '1', 'name': value},
+  };
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
+}
 
 // ---------------------------------------------------------------------------
 // Inline mock link.
@@ -220,6 +235,8 @@ ShalomRuntimeClient _makeClient(List<GraphQLResponse<JsonObject>> responses) {
 // ---------------------------------------------------------------------------
 
 void main() {
+  opaqueObserverCases();
+  tearDownAll(RustLib.dispose);
   setUpAll(() async {
     await ShalomRuntimeClient.initFlutterRustBridge(
       nativeLibPath: resolveNativeLibPath(),
@@ -228,8 +245,440 @@ void main() {
 
   test('runtime initialises without error', () async {
     final client = _makeClient([]);
+    expect(client.usesOpaqueCache, isTrue);
     await client.dispose();
   });
+
+  test(
+    'both ShalomClient methods preserve custom-link payload metadata',
+    () async {
+      const payload = DartGraphQLLinkPayload(
+        data: {'value': 1},
+        errors: [
+          {'message': 'partial'},
+        ],
+        extensions: {'trace': 1},
+      );
+      final meta = RequestMeta<int>(
+        request: Request(
+          query: 'query Q {value}',
+          opName: 'Q',
+          opType: OperationType.Query,
+          variables: {},
+        ),
+        parseFn: (data) => data['value'] as int,
+      );
+      for (final envelope in [
+        const GraphQLData<GraphQLLinkPayload>(data: payload),
+        const GraphQLData<GraphQLLinkPayload>(data: payload, errors: []),
+        const GraphQLData<GraphQLLinkPayload>(
+          data: payload,
+          extensions: {'trace': 2},
+        ),
+      ]) {
+        final client = ShalomClient(link: _TypedMockLink([envelope, envelope]));
+        for (final result in [
+          await client.request(meta: meta).single,
+          await client.requestAsync(meta: meta),
+        ]) {
+          final response = result as GraphQLData<int>;
+          expect(response.data, 1);
+          expect(response.errors, envelope.errors ?? payload.errors);
+          expect(
+            response.extensions,
+            envelope.extensions ?? payload.extensions,
+          );
+        }
+      }
+    },
+  );
+
+  test('large scalar list fallback preserves its values', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: 'scalar JSON type Query { payload: JSON }',
+      link: _NeverLink(),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Payload { payload }');
+    final payload = List.generate(512, (id) => {'key': id});
+    await client.writeJsonOperation(
+      name: 'Payload',
+      data: {'payload': payload},
+    );
+    expect(
+      (await client.readJsonOperation(name: 'Payload'))!['payload'],
+      payload,
+    );
+  });
+
+  test(
+    'list size does not shrink the depth budget for a JSON scalar',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'scalar JSON type Query { nodes: [Node!]! } type Node { id: ID!, payload: JSON }',
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(document: 'query Q { nodes { id payload } }');
+      Object payload = 0;
+      for (var depth = 0; depth < 126; depth++) {
+        payload = [payload];
+      }
+      for (final count in [511, 512]) {
+        await client.writeJsonOperation(
+          name: 'Q',
+          data: {
+            'nodes': List.generate(
+              count,
+              (i) => {'id': '$i', 'payload': i == 0 ? payload : null},
+            ),
+          },
+        );
+        final rows =
+            (await client.readJsonOperation(name: 'Q'))!['nodes'] as List;
+        expect(rows.length, count);
+        // The matcher's recursive list comparison stops after 100 levels.
+        Object? leaf = rows.first['payload'];
+        for (var depth = 0; depth < 126; depth++) {
+          leaf = (leaf as List).single;
+        }
+        expect(leaf, 0);
+      }
+    },
+  );
+
+  test(
+    'rounded numeric entity IDs fail without replacing an earlier root',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'scalar JSON type Query { node: Node! } type Node { id: JSON!, name: String }',
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(document: 'query Q { node { id name } }');
+      final initial = {
+        'node': {'id': '9223372036854775809', 'name': 'original'},
+      };
+      await client.writeJsonOperation(name: 'Q', data: initial);
+      await expectLater(
+        client.writeJsonOperation(
+          name: 'Q',
+          data: jsonDecode(
+            '{"node":{"id":9223372036854775809,"name":"other"}}',
+          ) as JsonObject,
+        ),
+        throwsFormatException,
+      );
+      expect(await client.readJsonOperation(name: 'Q'), initial);
+    },
+  );
+
+  test('non-finite ids stay path-keyed across the staging threshold', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: 'scalar JSON type Query { nodes: [Node!]! } type Node { id: JSON, name: String! }',
+      link: _NeverLink(),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Nodes { nodes { id name } }');
+    for (final count in [511, 512]) {
+      await client.writeJsonOperation(
+        name: 'Nodes',
+        data: {
+          'nodes': List.generate(
+            count,
+            (i) => {'id': i == 0 ? double.infinity : '$i', 'name': '$i'},
+          ),
+        },
+      );
+      final nodes =
+          (await client.readJsonOperation(name: 'Nodes'))!['nodes'] as List;
+      expect(nodes.first, {'id': null, 'name': '0'});
+      expect(await client.getCacheKeys(), isNot(contains('Node:Infinity')));
+    }
+  });
+
+  test(
+    'opaque batches preserve JSON scalar types and shared entity writes',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: '''
+        scalar JSON
+        type Query { nodes: [Node!]!, node: Node! }
+        type Node { id: ID!, payload: JSON!, scores: [Float!]! }
+      ''',
+        link: _NeverLink(),
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+      );
+      addTearDown(client.dispose);
+      expect(
+        client.usesOpaqueCache,
+        isTrue,
+      );
+      if (!client.usesOpaqueCache) return;
+      client.registerOperation(
+        document: 'query Many { nodes { id payload scores } }',
+      );
+      client.registerOperation(
+        document: 'query One { node { id payload scores } }',
+      );
+      final scalar = <String, dynamic>{
+        'nested': [null, 1, 1.0, 'א\u0000'],
+        '\u0000': {'id': -0.0, '__typename': 'not a normalized object'},
+      };
+      final rows = List.generate(
+        600,
+        (i) => {
+          'id': i == 259 ? 'surrogate\uD800' : '$i',
+          'payload': scalar,
+          'scores': [-0.0],
+        },
+      );
+      await client.writeJsonOperation(name: 'Many', data: {'nodes': rows});
+      scalar['nested'] = false;
+      (scalar['\u0000'] as JsonObject)['id'] = 1.0;
+      final first = (await client.readJsonOperation(name: 'Many'))!['nodes'];
+      expect(first[260]['payload']['nested'], [null, 1, 1.0, 'א\u0000']);
+      expect(first[260]['payload']['nested'][1], isA<int>());
+      expect(first[260]['payload']['nested'][2], isA<double>());
+      expect(first[259]['id'], 'surrogate\uD800');
+      expect(first[260]['payload']['\u0000']['id'].isNegative, isTrue);
+      expect(
+        first[260]['payload']['\u0000']['__typename'],
+        'not a normalized object',
+      );
+      await client.writeJsonOperation(
+        name: 'One',
+        data: {
+          'node': {
+            'id': '260',
+            'payload': [true, null],
+            'scores': [0.0],
+          },
+        },
+      );
+      final next = (await client.readJsonOperation(name: 'Many'))!['nodes'];
+      expect(next[260]['payload'], [true, null]);
+      expect(next[260]['scores'][0].isNegative, isFalse);
+      expect(first[260]['scores'][0].isNegative, isTrue);
+      expect(next[259]['payload'], first[259]['payload']);
+    },
+  );
+
+  test(
+    'network, overlapping optimistic writes and manual edits share one cache',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'type Query { person: Person! } type Mutation { edit: Person! } type Person { id: ID!, name: String! }',
+        link: _TypedMockLink([
+          GraphQLData(
+            data: DartGraphQLLinkPayload(
+              data: {
+                'edit': {'id': '1', 'name': 'server'},
+              },
+            ),
+          ),
+        ]),
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query VisiblePerson { person { id name } }',
+      );
+      client.registerOperation(
+        document: 'mutation ChangeName { edit { id name } }',
+      );
+      JsonObject visible(String value) => {
+        'person': {'id': '1', 'name': value},
+      };
+      await client.writeJsonOperation(
+        name: 'VisiblePerson',
+        data: visible('initial'),
+      );
+      final older = await client.writeOptimistic(
+        name: 'ChangeName',
+        data: const _ChangeName('older'),
+      );
+      final newer = await client.writeOptimistic(
+        name: 'ChangeName',
+        data: const _ChangeName('newer'),
+      );
+      expect(
+        await client.readJsonOperation(name: 'VisiblePerson'),
+        visible('newer'),
+      );
+      if (client.usesOpaqueCache) {
+        await client.rollbackOptimistic(older);
+        expect(
+          await client.readJsonOperation(name: 'VisiblePerson'),
+          visible('newer'),
+        );
+      }
+      final result = await client.mutate<_ChangeName>(
+        name: 'ChangeName',
+        decoder: (value) => _ChangeName(_json(value)['edit']['name'] as String),
+        jsonDecoder: (value) => _ChangeName(value['edit']['name'] as String),
+      );
+      expect(_expectData(result).value, 'server');
+      expect(
+        await client.readJsonOperation(name: 'VisiblePerson'),
+        visible('server'),
+      );
+      if (client.usesOpaqueCache) {
+        await client.rollbackOptimistic(newer);
+        await client.rollbackOptimistic(newer);
+        expect(
+          await client.readJsonOperation(name: 'VisiblePerson'),
+          visible('server'),
+        );
+      }
+    },
+  );
+
+  test('retained handles are released after watched data is evicted', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _schemaSdl,
+      config: runtimeConfig(gcInterval: const Duration(milliseconds: 15)),
+      link: _NeverLink(),
+    );
+    addTearDown(client.dispose);
+    if (!client.usesOpaqueCache) return;
+    client.registerOperation(
+      document: 'query VisibleUsers { users { id name } }',
+    );
+    for (var cycle = 0; cycle < 3; cycle++) {
+      final delivered = client
+          .request<_TestData>(name: 'VisibleUsers', decoder: _tdJson)
+          .first;
+      final users = List<JsonObject>.generate(
+        100,
+        (i) => {'id': '$i', 'name': 'name-$cycle-$i'},
+      );
+      await client.writeJsonOperation(
+        name: 'VisibleUsers',
+        data: {'users': users},
+      );
+      expect(_expectData(await delivered)['users'], hasLength(100));
+      final deadline = Stopwatch()..start();
+      while (client.opaqueCacheStats['liveHandles']! != 0) {
+        if (deadline.elapsed > const Duration(seconds: 2)) {
+          fail('Retained handles leaked after GC');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+    expect(client.opaqueCacheStats['peakHandles'], greaterThan(0));
+  });
+
+  test(
+    'large cache writes are atomic across yields, failures and retries',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: _schemaSdl,
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query AllUsers { users { id name } }',
+      );
+      final users = List<JsonObject>.generate(
+        700,
+        (i) => {'id': '$i', 'name': 'old $i'},
+      );
+      await client.writeJsonOperation(name: 'AllUsers', data: {'users': users});
+      final bad = [...users]..last = {'id': '699', 'name': Object()};
+      await expectLater(
+        client.writeJsonOperation(name: 'AllUsers', data: {'users': bad}),
+        throwsA(anything),
+      );
+      // This snapshot is valid Dart JSON. Early windows change records;
+      // the last item fails the Rust object selection, before publication.
+      final malformed = <Object?>[
+        for (final row in users) {...row, 'name': 'staged'},
+      ]..last = 'not a User';
+      await expectLater(
+        client.writeJsonOperation(name: 'AllUsers', data: {'users': malformed}),
+        throwsA(anything),
+      );
+      expect(await client.readJsonOperation(name: 'AllUsers'), {
+        'users': users,
+      });
+      users[0] = {'id': '0', 'name': 'new'};
+      final pending = client.writeJsonOperation(
+        name: 'AllUsers',
+        data: {'users': users},
+      );
+      users[0] = {'id': '0', 'name': 'mutated after dispatch'};
+      if (client.usesOpaqueCache) {
+        expect(
+          (await client.readJsonOperation(
+            name: 'AllUsers',
+          ))!['users'][0]['name'],
+          'old 0',
+        );
+      }
+      await pending;
+      final result = await client.readJsonOperation(name: 'AllUsers');
+      expect(result!['users'][0]['name'], 'new');
+      expect(result['users'].last['name'], 'old 699');
+      expect(result['users'], hasLength(700));
+      if (client.usesOpaqueCache) {
+        expect(client.opaqueCacheStats['liveHandles'], greaterThan(0));
+        client.reloadSchema(schemaSdl: _schemaSdl);
+        expect(client.opaqueCacheStats['liveHandles'], 0);
+      }
+    },
+  );
+
+  test(
+    'plain JSON cache operations round-trip nested data and variables',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: _schemaSdl,
+        config: runtimeConfig(retentionGrace: const Duration(minutes: 1)),
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: 'query LookupUser(\$id: ID!) { user(id: \$id) { id name pet { id name } } }',
+      );
+      const variables = {'id': '1'};
+      const data = {
+        'user': {
+          'id': '1',
+          'name': 'שלום',
+          'pet': {'id': '2', 'name': ''},
+        },
+      };
+
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: variables,
+        ),
+        isNull,
+      );
+      await client.writeJsonOperation(
+        name: 'LookupUser',
+        data: data,
+        variables: variables,
+      );
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: variables,
+        ),
+        data,
+      );
+      expect(
+        await client.readJsonOperation(
+          name: 'LookupUser',
+          variables: {'id': '9'},
+        ),
+        isNull,
+      );
+    },
+  );
 
   test('observed query refetches on a timer', () async {
     const interval = Duration(milliseconds: 30);
@@ -484,7 +933,48 @@ void main() {
     sansio.dispose();
   });
 
-  test('WebSocketLink transfers buffered data before completion', () async {
+  test(
+    'WebSocket next delivers a Dart map with partial errors and extensions',
+    () async {
+      final link = WebSocketLink(
+        transport: _ResponseWebSocketTransport(
+          payload: {
+            'data': {'version': 'ok'},
+            'errors': [
+              {'message': 'partial'},
+            ],
+            'extensions': {'trace': 'ws'},
+          },
+        ),
+        url: 'ws://test',
+        autoReconnect: false,
+      );
+      addTearDown(link.dispose);
+      final event =
+          await link
+                  .request(
+                    request: Request(
+                      query: 'subscription V {version}',
+                      opName: 'V',
+                      opType: OperationType.Subscription,
+                      variables: {},
+                    ),
+                  )
+                  .first
+                  .timeout(const Duration(seconds: 5))
+              as GraphQLData<GraphQLLinkPayload>;
+      expect((event.data as DartGraphQLLinkPayload).data, {'version': 'ok'});
+      expect(event.errors!.single['message'], 'partial');
+      expect(event.extensions, {'trace': 'ws'});
+      final payload =
+          (event.data as DartGraphQLLinkPayload).response
+              as rs_runtime.GraphQlResponseInput_Data;
+      expect(payload.errors!.single.toJsonValue(), {'message': 'partial'});
+      expect(payload.extensions!.toJsonValue(), {'trace': 'ws'});
+    },
+  );
+
+  test('WebSocketLink transfers decoded data before completion', () async {
     const version = 'v1\u0000שלום😀';
     final link = WebSocketLink(
       transport: _ResponseWebSocketTransport(
@@ -511,7 +1001,35 @@ void main() {
     expect(_expectData(response)['version'], version);
   });
 
-  test('WebSocketLink transfers buffered GraphQL errors', () async {
+  test(
+    'malformed next delivers a terminal decode error to its operation',
+    () async {
+      final link = WebSocketLink(
+        transport: _ResponseWebSocketTransport(payload: {}),
+        url: 'ws://test',
+        autoReconnect: false,
+      );
+      addTearDown(link.dispose);
+      final events = await link
+          .request(
+            request: Request(
+              query: 'subscription V {version}',
+              opName: 'V',
+              opType: OperationType.Subscription,
+              variables: {},
+            ),
+          )
+          .toList()
+          .timeout(const Duration(seconds: 3));
+      final error = events.single as LinkExceptionResponse;
+      expect(
+        (error.errors.single as ShalomTransportException).code,
+        'RESPONSE_DECODE_ERROR',
+      );
+    },
+  );
+
+  test('WebSocketLink transfers decoded GraphQL errors', () async {
     final link = WebSocketLink(
       transport: _ResponseWebSocketTransport(
         responseType: 'error',

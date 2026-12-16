@@ -77,6 +77,13 @@ void wsReset({required WsSansIo sansio}) =>
 bool wsIsConnected({required WsSansIo sansio}) =>
     RustLib.instance.api.crateApiWsWsIsConnected(sansio: sansio);
 
+/// Validate a Dart-decoded next frame without transferring its payload.
+bool wsHasActiveOperation({required WsSansIo sansio, required String opId}) =>
+    RustLib.instance.api.crateApiWsWsHasActiveOperation(
+      sansio: sansio,
+      opId: opId,
+    );
+
 /// All currently registered operation ids (active + pending-reconnect).
 List<String> wsActiveOperationIds({required WsSansIo sansio}) =>
     RustLib.instance.api.crateApiWsWsActiveOperationIds(sansio: sansio);

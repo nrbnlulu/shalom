@@ -48,6 +48,7 @@ extension type CommonAnimalFragRef.fromInput(
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: CommonAnimalFragData.fromShalomValue,
+      jsonDecoder: CommonAnimalFragData.fromCache,
     );
   }
 
@@ -57,6 +58,7 @@ extension type CommonAnimalFragRef.fromInput(
     return client.subscribeToFragment<CommonAnimalFragData>(
       ref: _inner,
       decoder: CommonAnimalFragData.fromShalomValue,
+      jsonDecoder: CommonAnimalFragData.fromCache,
     );
   }
 }

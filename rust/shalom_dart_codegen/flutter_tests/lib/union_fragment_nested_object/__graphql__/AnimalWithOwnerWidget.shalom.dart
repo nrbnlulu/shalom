@@ -50,6 +50,7 @@ extension type AnimalWithOwnerWidgetRef.fromInput(
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: AnimalWithOwnerWidgetData.fromShalomValue,
+      jsonDecoder: AnimalWithOwnerWidgetData.fromCache,
     );
   }
 
@@ -59,6 +60,7 @@ extension type AnimalWithOwnerWidgetRef.fromInput(
     return client.subscribeToFragment<AnimalWithOwnerWidgetData>(
       ref: _inner,
       decoder: AnimalWithOwnerWidgetData.fromShalomValue,
+      jsonDecoder: AnimalWithOwnerWidgetData.fromCache,
     );
   }
 }

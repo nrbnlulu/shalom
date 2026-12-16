@@ -29,24 +29,28 @@ pub enum ExecutionMessage {
 
 #[derive(Clone)]
 pub struct ExecutionEngine {
-    global_ctx: Arc<Mutex<SharedShalomGlobalContext>>,
+    registry: crate::CacheRegistry,
     cache: Arc<Mutex<NormalizedCache>>,
 }
 
 impl ExecutionEngine {
     pub fn new(global_ctx: SharedShalomGlobalContext, cache: Arc<Mutex<NormalizedCache>>) -> Self {
         Self {
-            global_ctx: Arc::new(Mutex::new(global_ctx)),
+            registry: crate::CacheRegistry::new(global_ctx),
             cache,
         }
     }
 
+    pub(crate) fn registry(&self) -> &crate::CacheRegistry {
+        &self.registry
+    }
+
     pub fn global_ctx(&self) -> SharedShalomGlobalContext {
-        self.global_ctx.lock().clone()
+        self.registry.global_ctx()
     }
 
     pub fn replace_global_ctx(&self, new_ctx: SharedShalomGlobalContext) {
-        *self.global_ctx.lock() = new_ctx;
+        self.registry.replace_global_ctx(new_ctx);
     }
 
     pub fn cache(&self) -> Arc<Mutex<NormalizedCache>> {

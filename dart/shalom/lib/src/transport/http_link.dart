@@ -5,7 +5,7 @@ import 'package:collection/collection.dart';
 
 import 'package:shalom/src/shalom_core_base.dart';
 import 'package:shalom/src/transport/link.dart'
-    show GraphQLLink, GraphQLLinkPayload, RawGraphQLLinkPayload;
+    show GraphQLLink, GraphQLLinkPayload, decodedLinkResponse;
 
 import 'upload.dart';
 
@@ -17,8 +17,8 @@ enum HttpMethod {
 }
 
 abstract class ShalomHttpTransport {
-  /// Returns the response body without decoding it.
-  Future<String> request({
+  /// Return the decoded JSON envelope, or a text body for legacy transports.
+  Future<Object?> request({
     required HttpMethod method,
     required String url,
     required JsonObject data,
@@ -32,7 +32,7 @@ abstract class ShalomHttpTransport {
 /// The transport owns multipart encoding and the Content-Type boundary. It must
 /// send `operations`, `map`, then file parts (see [ShalomMultipartRequest]).
 abstract class ShalomMultipartHttpTransport implements ShalomHttpTransport {
-  Future<String> requestMultipart({
+  Future<Object?> requestMultipart({
     required String url,
     required ShalomMultipartRequest data,
     HeadersType? headers,
@@ -86,7 +86,7 @@ class HttpLink extends GraphQLLink {
               .where((header) => header.$1.toLowerCase() != 'content-type')
               .toList(),
         );
-        yield GraphQLData(data: RawGraphQLLinkPayload(json: response));
+        yield _response(response);
         return;
       }
 
@@ -118,13 +118,26 @@ class HttpLink extends GraphQLLink {
         headers: finalHeaders,
       );
 
-      yield GraphQLData(data: RawGraphQLLinkPayload(json: $response));
+      yield _response($response);
     } catch (e) {
       // Return a link error for any exceptions
       yield LinkExceptionResponse([
         ShalomTransportException(
           message: 'Network error: ${e.toString()}',
           code: 'NETWORK_ERROR',
+        ),
+      ]);
+    }
+  }
+
+  GraphQLResponse<GraphQLLinkPayload> _response(Object? body) {
+    try {
+      return decodedLinkResponse(body);
+    } catch (error) {
+      return LinkExceptionResponse([
+        ShalomTransportException(
+          message: '$error',
+          code: 'RESPONSE_DECODE_ERROR',
         ),
       ]);
     }

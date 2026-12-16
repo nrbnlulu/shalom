@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shalom/shalom.dart';
-import 'package:shalom/src/rust/api/runtime.dart' as runtime;
 
 // Big query + N subscribers, against an empty and a full cache.
 //
@@ -41,7 +40,7 @@ void record(String name, String unit, num value) {
   results.add({'name': name, 'unit': unit, 'value': value});
 }
 
-ShalomJsonValue payload(String titlePrefix) => shalomJsonValue({
+JsonObject payload(String titlePrefix) => {
   'items': List.generate(
     itemCount,
     (i) => {
@@ -53,13 +52,12 @@ ShalomJsonValue payload(String titlePrefix) => shalomJsonValue({
       'owner': {'id': 'owner-${i % 100}', 'name': 'Owner ${i % 100}'},
     },
   ),
-});
+};
 
 /// Tracks data events delivered to all subscribers.
 class Subscribers {
-  final runtime.RuntimeHandle handle;
-  final List<StreamSubscription<runtime.SubscriptionEvent>> streams = [];
-  final List<BigInt> ids = [];
+  final ShalomRuntimeClient handle;
+  final List<StreamSubscription<GraphQLResponse<BenchData>>> streams = [];
   int events = 0;
   Completer<void>? _waiter;
   int _target = 0;
@@ -68,18 +66,9 @@ class Subscribers {
 
   Future<void> open(int n) async {
     for (var i = 0; i < n; i++) {
-      final id = await runtime.request(
-        handle: handle,
-        name: 'Items',
-        executionPolicy: runtime.ExecutionPolicyInput.cacheFirst,
-        retryDelay: const runtime.RetryDelayInput.disabled(),
-      );
-      ids.add(id);
       streams.add(
-        runtime.listenSubscription(handle: handle, subscriptionId: id).listen((
-          e,
-        ) {
-          if (e is runtime.SubscriptionEvent_Data) {
+        watchItems(handle).listen((e) {
+          if (e is GraphQLData<BenchData>) {
             events++;
             if (events >= _target && _waiter != null && !_waiter!.isCompleted) {
               _waiter!.complete();
@@ -109,22 +98,36 @@ class Subscribers {
   }
 
   Future<void> close() async {
-    for (final id in ids) {
-      await runtime.unsubscribe(handle: handle, subscriptionId: id);
-    }
     for (final s in streams) {
       await s.cancel();
     }
   }
 }
 
-runtime.RuntimeHandle newRuntime() {
-  final handle = runtime.initRuntime(schemaSdl: schema);
-  runtime.registerOperation(handle: handle, document: query);
-  // Requests are never answered: only cache writes drive the subscribers.
-  runtime.listenRequests(handle: handle).listen((_) {});
-  return handle;
+class IdleBenchLink extends GraphQLLink {
+  @override
+  Stream<GraphQLResponse<GraphQLLinkPayload>> request({
+    required Request request,
+    HeadersType? headers,
+  }) => const Stream.empty();
 }
+
+class BenchData implements StreamCompat {
+  final JsonObject data;
+  BenchData(this.data);
+}
+
+Stream<GraphQLResponse<BenchData>> watchItems(ShalomRuntimeClient client) =>
+    client.request(
+      name: 'Items',
+      decoder: (v) => BenchData(v.toJsonValue() as JsonObject),
+      jsonDecoder: BenchData.new,
+      executionPolicy: .cacheFirst,
+      retryDelay: const RetryDelay.disabled(),
+    );
+ShalomRuntimeClient newRuntime() =>
+    ShalomRuntimeClient.create(schemaSdl: schema, link: IdleBenchLink())
+      ..registerOperation(document: query);
 
 Future<void> main(List<String> args) async {
   await ShalomRuntimeClient.initFlutterRustBridge(nativeLibPath: args.first);
@@ -140,22 +143,14 @@ Future<void> main(List<String> args) async {
     await subs.open(n);
     final empty = await subs.timeUntil(
       n,
-      () => runtime.writeOperation(
-        handle: handle,
-        name: 'Items',
-        data: payload('Item'),
-      ),
+      () => handle.writeJsonOperation(name: 'Items', data: payload('Item')),
     );
     record('dart / empty cache -> filled, $label / time', 'ns', ok(empty));
 
     // 2. Full cache, identical data: nothing changed, nobody should be notified.
     final before = subs.events;
     final watch = Stopwatch()..start();
-    await runtime.writeOperation(
-      handle: handle,
-      name: 'Items',
-      data: payload('Item'),
-    );
+    await handle.writeJsonOperation(name: 'Items', data: payload('Item'));
     final sameWrite = watch.elapsedMicroseconds * 1000.0;
     await Future<void>.delayed(const Duration(milliseconds: 200));
     record(
@@ -172,11 +167,7 @@ Future<void> main(List<String> args) async {
     // 3. Full cache, changed data: every subscriber is notified.
     final changed = await subs.timeUntil(
       n,
-      () => runtime.writeOperation(
-        handle: handle,
-        name: 'Items',
-        data: payload('Updated'),
-      ),
+      () => handle.writeJsonOperation(name: 'Items', data: payload('Updated')),
     );
     record(
       'dart / full cache, changed write, $label / time',
@@ -201,7 +192,7 @@ Future<void> main(List<String> args) async {
 
     await late.close();
     await subs.close();
-    handle.dispose();
+    await handle.dispose();
   }
 
   File(out)

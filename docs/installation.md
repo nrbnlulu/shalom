@@ -39,6 +39,30 @@ flutter pub add shalom shalom_flutter shalom_annotations
 - `package:shalom_annotations` provides `@Query`, `@Mutation`,
   `@Subscription`, and `@Fragment`, which the codegen scans for.
 
+## Opaque cache on native and web
+
+After `await ShalomRuntimeClient.initFlutterRustBridge()`, create the client
+normally: `ShalomRuntimeClient.create(schemaSdl: schema, link: link)`. All
+clients use the same Rust normalizer and retain Dart values. On native,
+Dart supplies synchronous FFI callbacks. In browsers, the Wasm module calls
+Dart through JavaScript interop and retains boxed references to Dart leaves;
+command-local IDs are cleared after each call. There is no codec-based cache
+fallback, feature flag or patched SDK. Use matching Dart bindings and native
+or web artifacts.
+
+Rust owns normalized records, entity keys and observer dependencies. Scalar
+values retained from Dart live on their original isolate. Mutable JSON custom
+scalars are snapshotted before retention. Equivalent watchers share immutable
+projections. Network links hand the cache decoded Dart maps: HTTP adapters
+can return the decoded envelope directly or a string for the link to decode;
+WebSocket data frames are decoded in Dart while Rust tracks protocol state.
+
+For source builds of an unreleased revision, build from the repository root.
+The workspace Cargo patches select the matching local Rust crates. Publishing
+a standalone Dart package requires publishing its matching Rust crate versions
+first; the registry build cannot use workspace-only patches. Native binaries
+and browser modules must match the Dart package's cache ABI.
+
 ## Web setup
 
 Shalom's Rust runtime runs as WebAssembly in the browser. Use Flutter's

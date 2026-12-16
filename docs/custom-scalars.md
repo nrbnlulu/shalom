@@ -91,3 +91,13 @@ type Location {
 ```
 
 Run `shalom generate --path .` again to update your Dart types.
+
+On native and web, an ordinary cache write accepts JSON-valued scalars nested
+up to 128 levels from the scalar root. An optimistic write, or a write made
+while an optimistic change can still be rolled back, also snapshots the whole
+operation for replay. That snapshot counts the 128 levels from the operation
+root, including any objects and lists surrounding the scalar.
+
+Send large numeric identifiers as strings:
+once a JSON number is rounded by the decoder, its original digits cannot be
+recovered. The cache rejects floating-point IDs outside the safe integer range.

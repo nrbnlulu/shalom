@@ -154,6 +154,12 @@ pub fn ws_is_connected(sansio: &WsSansIo) -> bool {
     sansio.inner.is_connected()
 }
 
+/// Validate a Dart-decoded next frame without transferring its payload.
+#[frb(sync)]
+pub fn ws_has_active_operation(sansio: &WsSansIo, op_id: String) -> bool {
+    sansio.inner.has_active_operation(&op_id)
+}
+
 /// All currently registered operation ids (active + pending-reconnect).
 #[frb(sync)]
 pub fn ws_active_operation_ids(sansio: &WsSansIo) -> Vec<String> {

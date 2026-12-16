@@ -55,6 +55,7 @@ extension type DogFavoriteFragRef.fromInput(
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: DogFavoriteFragData.fromShalomValue,
+      jsonDecoder: DogFavoriteFragData.fromCache,
     );
   }
 
@@ -69,6 +70,7 @@ extension type DogFavoriteFragRef.fromInput(
     return client.subscribeToFragment<DogFavoriteFragData>(
       ref: _inner,
       decoder: DogFavoriteFragData.fromShalomValue,
+      jsonDecoder: DogFavoriteFragData.fromCache,
     );
   }
 }

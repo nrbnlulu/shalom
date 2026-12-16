@@ -12,6 +12,10 @@ use glob::glob;
 /// hard-to-reproduce failures, so serialize them here.
 static FLUTTER_TEST_RUN_LOCK: Mutex<()> = Mutex::new(());
 
+/// Each Dart use case has separate generated sources, but `dart test` builds
+/// native assets into the same `dart_tests/.dart_tool` directory.
+static DART_TEST_RUN_LOCK: Mutex<()> = Mutex::new(());
+
 fn tests_path(tests_dir_name: &str) -> PathBuf {
     let mut current_dir = PathBuf::from(file!());
 
@@ -171,7 +175,12 @@ pub fn run_dart_tests_for_usecase(usecase: &str) {
         .arg("test")
         .arg(format!("test/{usecase}/test.dart"));
     info!("Running command: {dart_test:?} inside {dart_test_root:?}");
-    let output = dart_test.output().unwrap();
+    let output = {
+        let _guard = DART_TEST_RUN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        dart_test.output().unwrap()
+    };
     let err = String::from_utf8_lossy(&output.stderr);
     let out_std = String::from_utf8_lossy(&output.stdout);
 

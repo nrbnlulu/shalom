@@ -7,6 +7,7 @@ on:
     pull_request:
         branches:
             - main
+            - perf/stock-opaque-batches
 
 jobs:
     benchmarks:
@@ -48,6 +49,10 @@ jobs:
             - name: Install pinned Rust toolchain for Dart native build hook
               run: rustup toolchain install "$(grep -oP '(?<=channel = \")[^\"]+' dart/shalom/rust/rust-toolchain.toml)" --profile minimal
               shell: bash
+
+            - name: Install unzip for Flutter SDK extraction
+              if: runner.os == 'Windows'
+              run: choco install unzip --yes --no-progress
 
             - name: Setup Flutter SDK
               uses: flutter-actions/setup-flutter@v4
@@ -102,10 +107,9 @@ jobs:
                   repo-token: ${{ secrets.GITHUB_TOKEN }}
             - name: Install wasm-bindgen CLI matching Cargo.lock
               run: cargo install wasm-bindgen-cli --locked --version 0.2.118 -j 2
-            - name: Smoke-test a GraphQL query in Chrome
+            - name: Run opaque-cache runtime tests in Chrome
               run: >-
                   task test:web -- test/runtime_test.dart
-                  --plain-name 'request returns normalized data from network'
             - name: Stage Shalom's browser module for the GIF search example
               run: cp -r dart/shalom/test/pkg examples/flutter/gif_search/web/pkg
             - name: Build the GIF search example for Flutter web
