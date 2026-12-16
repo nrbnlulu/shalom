@@ -108,29 +108,7 @@ class ShalomClient {
           .listen(
             (response) {
               if (controller.isClosed) return;
-
-              switch (response) {
-                case GraphQLData(:final data):
-                  controller.add(switch (data) {
-                    DartGraphQLLinkPayload(:final data) => GraphQLData(
-                      data: meta.parseFn(data),
-                      errors: response.errors,
-                      extensions: response.extensions,
-                    ),
-                    RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
-                      json,
-                      meta.parseFn,
-                    ),
-                    ParsedGraphQLLinkPayload(:final response) =>
-                      _decodeTypedResponse(response, meta.parseFn),
-                  });
-                case GraphQLError(:final errors, :final extensions):
-                  controller.add(
-                    GraphQLError(errors: errors, extensions: extensions),
-                  );
-                case LinkExceptionResponse(:final errors):
-                  controller.add(LinkExceptionResponse(errors));
-              }
+              controller.add(_decodeLinkResponse(response, meta.parseFn));
             },
             onError: (error) {
               if (!controller.isClosed) {
@@ -160,32 +138,35 @@ class ShalomClient {
       request: meta.request,
       headers: headers,
     )) {
-      switch (res) {
-        case GraphQLData(:final data):
-          return switch (data) {
-            DartGraphQLLinkPayload(:final data) => GraphQLData(
-              data: meta.parseFn(data),
-              errors: res.errors,
-              extensions: res.extensions,
-            ),
-            RawGraphQLLinkPayload(:final json) => _decodeRawResponse(
-              json,
-              meta.parseFn,
-            ),
-            ParsedGraphQLLinkPayload(:final response) => _decodeTypedResponse(
-              response,
-              meta.parseFn,
-            ),
-          };
-        case GraphQLError(:final errors, :final extensions):
-          return GraphQLError(errors: errors, extensions: extensions);
-        case LinkExceptionResponse(:final errors):
-          return LinkExceptionResponse(errors);
-      }
+      return _decodeLinkResponse(res, meta.parseFn);
     }
     throw Exception("Stream closed without emitting a response");
   }
 }
+
+GraphQLResponse<T> _decodeLinkResponse<T>(
+  GraphQLResponse<GraphQLLinkPayload> response,
+  T Function(JsonObject) decoder,
+) => switch (response) {
+  GraphQLData(data: DartGraphQLLinkPayload payload) => GraphQLData(
+    data: decoder(payload.data),
+    errors: response.errors ?? payload.errors,
+    extensions: response.extensions ?? payload.extensions,
+  ),
+  GraphQLData(data: RawGraphQLLinkPayload(:final json)) => _decodeRawResponse(
+    json,
+    decoder,
+  ),
+  GraphQLData(data: ParsedGraphQLLinkPayload payload) => _decodeTypedResponse(
+    payload.response,
+    decoder,
+  ),
+  GraphQLError(:final errors, :final extensions) => GraphQLError(
+    errors: errors,
+    extensions: extensions,
+  ),
+  LinkExceptionResponse(:final errors) => LinkExceptionResponse(errors),
+};
 
 GraphQLResponse<T> _decodeTypedResponse<T>(
   rs_runtime.GraphQlResponseInput response,

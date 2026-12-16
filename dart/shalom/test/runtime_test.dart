@@ -249,6 +249,50 @@ void main() {
     await client.dispose();
   });
 
+  test(
+    'both ShalomClient methods preserve custom-link payload metadata',
+    () async {
+      const payload = DartGraphQLLinkPayload(
+        data: {'value': 1},
+        errors: [
+          {'message': 'partial'},
+        ],
+        extensions: {'trace': 1},
+      );
+      final meta = RequestMeta<int>(
+        request: Request(
+          query: 'query Q {value}',
+          opName: 'Q',
+          opType: OperationType.Query,
+          variables: {},
+        ),
+        parseFn: (data) => data['value'] as int,
+      );
+      for (final envelope in [
+        const GraphQLData<GraphQLLinkPayload>(data: payload),
+        const GraphQLData<GraphQLLinkPayload>(data: payload, errors: []),
+        const GraphQLData<GraphQLLinkPayload>(
+          data: payload,
+          extensions: {'trace': 2},
+        ),
+      ]) {
+        final client = ShalomClient(link: _TypedMockLink([envelope, envelope]));
+        for (final result in [
+          await client.request(meta: meta).single,
+          await client.requestAsync(meta: meta),
+        ]) {
+          final response = result as GraphQLData<int>;
+          expect(response.data, 1);
+          expect(response.errors, envelope.errors ?? payload.errors);
+          expect(
+            response.extensions,
+            envelope.extensions ?? payload.extensions,
+          );
+        }
+      }
+    },
+  );
+
   test('large scalar list fallback preserves its values', () async {
     final client = ShalomRuntimeClient.create(
       schemaSdl: 'scalar JSON type Query { payload: JSON }',
