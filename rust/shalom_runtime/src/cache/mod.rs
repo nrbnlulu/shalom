@@ -169,6 +169,34 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
         self.ref_index.get(key)
     }
 
+    /// Path-anchored selections (e.g. an interface) can read fields of the
+    /// same normalized entity as a concrete selection elsewhere.
+    pub(crate) fn include_entity_dependencies(&self, keys: &mut HashSet<CacheKey>) {
+        if self.ref_index.is_empty() {
+            return;
+        }
+        let aliases: Vec<_> = keys
+            .iter()
+            .filter_map(|key| {
+                for end in
+                    std::iter::once(key.len()).chain(key.rmatch_indices(['.', '[']).map(|(i, _)| i))
+                {
+                    let Some(locator) = self.ref_locator(&key[..end]) else {
+                        continue;
+                    };
+                    let base = match self.resolve_locator_ref(locator)? {
+                        CacheValue::Ref(entity) => entity.clone(),
+                        CacheValue::Object(_) => locator.to_path_key(),
+                        _ => continue,
+                    };
+                    return (base != key[..end]).then(|| format!("{base}{}", &key[end..]));
+                }
+                None
+            })
+            .collect();
+        keys.extend(aliases);
+    }
+
     pub fn resolve_locator(&self, locator: &CacheLocator) -> Option<CacheValue<S>> {
         self.resolve_locator_ref(locator).cloned()
     }

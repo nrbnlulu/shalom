@@ -250,6 +250,40 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? variables,
   }) => _writeAsync(name, data, variables);
 
+  /// Normalize [item] using the list's item selection in query [name], and
+  /// append its reference if absent, in a single cache commit. For example,
+  /// `path: ['sites', 'alerts'], parentId: 'A'` targets `Site:A.alerts`.
+  /// Supply [parentId] for nested lists and omit it for query-root lists.
+  /// [variables] resolve arguments on the selected list and its items. The
+  /// item must be a full response for the selected concrete type with an `id`.
+  ///
+  /// Existing positions (including duplicates) are preserved. Replaying
+  /// identical data does not emit another snapshot. Returns false if the
+  /// parent or list is missing or null, without writing the item.
+  bool upsertJsonListItem({
+    required String name,
+    required List<String> path,
+    String? parentId,
+    required JsonObject item,
+    JsonObject? variables,
+  }) {
+    _live();
+    final keep = _journal.isNotEmpty;
+    final fields = keep ? List<String>.of(path) : path;
+    final payload = keep ? _copy(item) : item;
+    final vars = keep && variables != null ? _copy(variables) : variables;
+    bool apply() => _cache.upsertListItem(
+      name,
+      fields,
+      payload,
+      parentId: parentId,
+      variables: vars,
+    );
+    final present = apply();
+    if (present && keep) _journal.add(_OwnerWrite(null, apply));
+    return present;
+  }
+
   Future<void> _writeAsync(
     String name,
     JsonObject data,

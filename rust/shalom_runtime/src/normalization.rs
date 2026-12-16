@@ -128,13 +128,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
                 Ok(normalizer.changed)
             }
             Err(error) => {
-                for (key, previous) in normalizer.snapshot {
-                    if let Some(record) = previous {
-                        normalizer.cache.insert(key, record);
-                    } else {
-                        normalizer.cache.remove(&key);
-                    }
-                }
+                normalizer.restore_snapshot();
                 Err(error)
             }
         };
@@ -143,6 +137,100 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             cache.insert(root.to_owned(), untouched);
         }
         result
+    }
+
+    fn restore_snapshot(self) {
+        for (key, previous) in self.snapshot {
+            if let Some(record) = previous {
+                self.cache.insert(key, record);
+            } else {
+                self.cache.remove(&key);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn upsert_list_item<I: JsonInput<Scalar = S>>(
+        ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        parent: &str,
+        key: String,
+        kind: &SelectionKind,
+        input: I,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<CacheKey>>> {
+        let SelectionKind::Object(object) = kind else {
+            anyhow::bail!("expected a list of concrete objects");
+        };
+        let list = match cache.get(parent).and_then(|r| r.get(&key)) {
+            Some(CacheValue::List(list)) => list,
+            None => return Ok(None),
+            Some(CacheValue::Scalar(s)) if s.is_null() => return Ok(None),
+            _ => anyhow::bail!("expected a cached list at {parent}.{key}"),
+        };
+        anyhow::ensure!(input.is_object(), "expected an object for list upsert");
+        let typename = &object.common.schema_typename;
+        if let Some(value) = input.field("__typename")? {
+            anyhow::ensure!(
+                value.string()?.as_ref() == Some(typename),
+                "expected {typename}"
+            );
+        }
+        let id = input
+            .field("id")?
+            .map(I::id)
+            .transpose()?
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("list upsert requires an id"))?;
+        let entity = format!("{typename}:{id}");
+        let new_entity = cache.get(&entity).is_none();
+        let position = list.iter().position(|v| v.as_ref_key() == Some(&entity));
+        let index = position.unwrap_or(list.len());
+        let locator = CacheLocator::root(parent.to_owned()).child_field(key.clone());
+        let dependency = locator.to_path_key();
+        let mut normalizer = Normalizer::with_input(ctx, cache, variables, true, None);
+        let result = normalizer.normalize_object_field(
+            plans,
+            &FieldSelection::new(selection_common_for_list_item(), kind.clone(), Vec::new()),
+            input,
+            None,
+            parent,
+            &format!("{key}[{index}]"),
+            locator.child_index(index),
+        );
+        if let Err(error) = result {
+            normalizer.restore_snapshot();
+            return Err(error);
+        }
+        // A nested selection can point back to the target. It must not
+        // replace the very list whose ordering this delta promises to keep.
+        if let Some(Some(before)) = normalizer.snapshot.get(parent)
+            && before.get(&key) != normalizer.cache.get(parent).and_then(|r| r.get(&key))
+        {
+            normalizer.restore_snapshot();
+            anyhow::bail!("item also changes the target list {dependency}");
+        }
+        if position.is_none() {
+            let Some(CacheValue::List(list)) = normalizer
+                .cache
+                .get_mut(parent)
+                .and_then(|r| r.get_mut(&key))
+            else {
+                normalizer.restore_snapshot();
+                anyhow::bail!("item replaced the target list {dependency}");
+            };
+            list.push(CacheValue::Ref(entity.clone()));
+            normalizer.changed.insert(dependency);
+        }
+        if new_entity {
+            normalizer.changed.insert(entity);
+        }
+        normalizer.commit_refs();
+        normalizer
+            .cache
+            .include_entity_dependencies(&mut normalizer.changed);
+        Ok(Some(normalizer.changed))
     }
 
     /// Only for an unpublished staging cache: the caller discards the whole

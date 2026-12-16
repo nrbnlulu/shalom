@@ -49,6 +49,38 @@ for reactive, entity-scoped UI. Because reads are cache-first by default
 data changes, even if that change came from a different operation or a
 mutation elsewhere in the app.
 
+## Appending a subscription item to a cached list
+
+If a subscription delivers one alert, `upsertJsonListItem` updates its shared
+entity record and appends its reference if absent, in a single commit:
+
+```dart
+// Registered query: query Sites($kind: String!) {
+//   sites { id alerts(kind: $kind) { id title } }
+// }
+final present = client.upsertJsonListItem(
+  name: 'Sites',
+  path: ['sites', 'alerts'],
+  parentId: 'A',
+  variables: {'kind': 'open'},
+  item: {'id': '1001', 'title': 'Door open'},
+);
+```
+
+The path selects the item shape and list arguments from the query; the parent
+ID identifies `Site:A` directly, regardless of which query populated it. For
+a query-root list, use a one-field path and omit `parentId`. Use concrete
+object types along the path and supply the full selected item, including `id`.
+As with a normal response write, fields outside the selection are preserved.
+
+The first insertion appends at the end. Later writes for the same ID update
+the shared record without moving or adding references, including when the list
+already contains duplicates. An identical replay produces no notification.
+Only the selected argument variant gets the new reference; other lists already
+referencing the entity see its updated fields. Watchers receive the committed
+snapshot and previously delivered snapshots keep their old values. A missing
+parent or absent/null list returns `false` without creating either record.
+
 ## Updating lists after mutations
 
 When a mutation creates, deletes, adds, or removes items, the mutation response normalizes the target entity automatically, but GraphQL servers typically don't return the entire parent list.

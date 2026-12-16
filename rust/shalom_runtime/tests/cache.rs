@@ -3206,6 +3206,107 @@ fn rejected_external_write_preserves_selected_and_unrelated_root_fields() {
 }
 
 #[test]
+fn list_delta_preserves_duplicates_and_rolls_back_nested_writes() {
+    let registry = shalom_runtime::CacheRegistry::from_schema(
+        "type Query { alerts: [Alert] } type Alert { id: ID!, tags: [Tag] } type Tag { id: ID!, name: String }",
+    ).unwrap();
+    registry
+        .register_operation("query Q { alerts { id tags { id name } } }")
+        .unwrap();
+    let mut cache = shalom_runtime::cache::NormalizedCache::new();
+    let plans = Default::default();
+    let path = ["alerts".to_string()];
+    let delta = |cache: &mut _, item: &Value| {
+        registry.upsert_list_item(cache, "Q", &path, None, None, item, &plans)
+    };
+    let row = json!({"id":"1","tags":[{"id":"a","name":"old"}]});
+    assert_eq!(delta(&mut cache, &row).unwrap(), None);
+    assert!(cache.get("Alert:1").is_none());
+    let seed = json!({"alerts":[null,row,row]});
+    registry
+        .write_operation_to_cache(&mut cache, "Q", None, None, &seed, &plans)
+        .unwrap();
+    assert!(
+        delta(
+            &mut cache,
+            &json!({"id":"2","tags":[{"id":"a","name":"changed"},false]})
+        )
+        .is_err()
+    );
+    assert!(cache.get("Alert:2").is_none());
+    assert_eq!(
+        delta(&mut cache, &row).unwrap().unwrap(),
+        Default::default()
+    );
+    assert_eq!(
+        registry
+            .read_operation_from_cache(
+                &cache,
+                "Q",
+                None,
+                None,
+                shalom_runtime::json_value::SerdeOutput,
+                &plans
+            )
+            .unwrap()
+            .data,
+        seed
+    );
+}
+
+#[test]
+fn list_delta_invalidates_a_polymorphic_read_of_the_same_entity() {
+    let registry = shalom_runtime::CacheRegistry::from_schema(
+        "interface Node { id: ID! } type Alert implements Node { id: ID!, title: String } type Query { latest: Node alerts: [Alert] }",
+    ).unwrap();
+    registry
+        .register_operation("query Latest { latest { __typename ... on Alert { id title } } }")
+        .unwrap();
+    registry
+        .register_operation("query Alerts { alerts { id title } }")
+        .unwrap();
+    let plans = Default::default();
+    let mut cache = shalom_runtime::cache::NormalizedCache::new();
+    let seed = json!({"latest":{"__typename":"Alert","id":"1","title":"old"}});
+    registry
+        .write_operation_to_cache(&mut cache, "Latest", None, None, &seed, &plans)
+        .unwrap();
+    registry
+        .write_operation_to_cache(
+            &mut cache,
+            "Alerts",
+            None,
+            None,
+            &json!({"alerts":[]}),
+            &plans,
+        )
+        .unwrap();
+    let watched = registry
+        .read_operation_from_cache(
+            &cache,
+            "Latest",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans,
+        )
+        .unwrap();
+    let changed = registry
+        .upsert_list_item(
+            &mut cache,
+            "Alerts",
+            &["alerts".into()],
+            None,
+            None,
+            &json!({"id":"1","title":"new"}),
+            &plans,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!changed.is_disjoint(&watched.used_refs));
+}
+
+#[test]
 fn staged_windows_reject_invalid_ranges_before_editing_the_cache() {
     let (rt, _) = build_ctx(
         "type Query { users: [User!] } type User { id: ID! }",

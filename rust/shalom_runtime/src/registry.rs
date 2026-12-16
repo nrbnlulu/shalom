@@ -133,12 +133,15 @@ impl CacheRegistry {
     > {
         plans.bind_registry(&self.cache_generation);
         let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
-        match anchor {
+        let mut result = match anchor {
             Some(key) => {
                 reader.read_fragment_with_plans(&self.fragment_by_name(op_name)?, key, plans)
             }
             None => reader.read_operation_with_plans(&self.operation_by_name(op_name)?, plans),
-        }
+        }?;
+        cache.include_entity_dependencies(&mut result.used_refs);
+        cache.include_entity_dependencies(&mut result.missing_refs);
+        Ok(result)
     }
 
     /// Normalize into a caller-owned cache without building a response tree.
@@ -165,6 +168,76 @@ impl CacheRegistry {
         };
         crate::normalization::Normalizer::write_input(
             ctx, cache, variables, root, selections, input, plans,
+        )
+    }
+
+    /// Upsert one identified object and append its reference, if absent, to
+    /// the selected query list. `None` means the target was absent or null.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_list_item<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        path: &[String],
+        parent_id: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        input: S::Input<'a>,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<String>>> {
+        use shalom_core::operation::types::{FieldSelection, OperationType, SelectionKind};
+
+        plans.bind_registry(&self.cache_generation);
+        let ctx = self.global_ctx();
+        let op = self.operation_by_name(name)?;
+        anyhow::ensure!(
+            matches!(op.op_type(), OperationType::Query),
+            "expected a query"
+        );
+        let (field, ancestors) = path
+            .split_last()
+            .ok_or_else(|| anyhow::anyhow!("empty list path"))?;
+        anyhow::ensure!(
+            ancestors.is_empty() == parent_id.is_none(),
+            "provide a parent ID only for a nested list"
+        );
+        let select = |selections: Vec<FieldSelection>, name: &str| {
+            selections
+                .into_iter()
+                .find(|s| s.self_selection_name() == name)
+                .ok_or_else(|| anyhow::anyhow!("{name} is not selected at this path"))
+        };
+        let mut selections = resolve_object_selections(op.get_root(), &ctx);
+        let mut parent_type = None;
+        for field in ancestors {
+            let selected = select(selections, field)?;
+            let mut kind = &selected.kind;
+            while let SelectionKind::List(list) = kind {
+                kind = &list.of_kind;
+            }
+            let SelectionKind::Object(object) = kind else {
+                anyhow::bail!("{field} is not a concrete object");
+            };
+            parent_type = Some(object.common.schema_typename.clone());
+            selections = resolve_object_selections(&object.common, &ctx);
+        }
+        let selected = select(selections, field)?;
+        let SelectionKind::List(list) = &selected.kind else {
+            anyhow::bail!("{field} is not a list");
+        };
+        let parent = match parent_type.zip(parent_id) {
+            Some((typename, id)) => format!("{typename}:{id}"),
+            None => crate::normalization::operation_root(&op).to_owned(),
+        };
+        let key = field_cache_key(field, &selected.arguments, variables);
+        crate::normalization::Normalizer::upsert_list_item(
+            ctx,
+            cache,
+            variables,
+            &parent,
+            key,
+            &list.of_kind,
+            input,
+            plans,
         )
     }
 

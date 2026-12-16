@@ -38,6 +38,99 @@ void opaqueObserverCases() {
     return c;
   }
 
+  test('a list delta publishes only committed changes to scoped and shared watchers', () async {
+    final client = create(
+      _NeverLink(),
+      schema: '''
+      type Query { site(id: ID!): Site, sites: [Site!]! }
+      type Site { id: ID!, alerts(kind: String!): [Alert!] }
+      type Alert { id: ID!, title: String! }
+    ''',
+    );
+    client.registerOperation(
+      document: r'''
+      query SiteLists($kind: String!) { sites { id alerts(kind: $kind) { id title } } }
+    ''',
+    );
+    client.registerOperation(
+      document: r'''
+      query Alerts($site: ID!, $kind: String!) {
+        site(id: $site) { id alerts(kind: $kind) { id title } }
+      }
+    ''',
+    );
+    const a = {'site': 'A', 'kind': 'open'};
+    const b = {'site': 'B', 'kind': 'open'};
+    const closed = {'site': 'A', 'kind': 'closed'};
+    const first = {'id': '1', 'title': 'First'};
+    const second = {'id': '2', 'title': 'Second'};
+    const updated = {'id': '1', 'title': 'Updated'};
+    bool apply(JsonObject item, {JsonObject variables = a}) =>
+        client.upsertJsonListItem(
+          name: 'SiteLists',
+          path: ['sites', 'alerts'],
+          parentId: variables['site'],
+          variables: variables,
+          item: item,
+        );
+    expect(apply(first), isFalse);
+    for (final (vars, rows) in [
+      (a, [first]),
+      (b, [first]),
+      (closed, <JsonObject>[]),
+    ]) {
+      await client.writeJsonOperation(
+        name: 'Alerts',
+        variables: vars,
+        data: {
+          'site': {'id': vars['site'], 'alerts': rows},
+        },
+      );
+    }
+    Future<List<List<dynamic>>> watch(JsonObject vars) async {
+      final snapshots = <List<dynamic>>[];
+      final ready = Completer<void>();
+      final sub = client
+          .request<_TestData>(
+            name: 'Alerts',
+            jsonVariables: vars,
+            executionPolicy: .cacheFirst,
+            decoder: _tdJson,
+            jsonDecoder: _TestData.new,
+          )
+          .listen((event) {
+            if (event is GraphQLData<_TestData>) {
+              snapshots.add(event.data['site']['alerts'] as List);
+              if (!ready.isCompleted) ready.complete();
+            }
+          });
+      addTearDown(sub.cancel);
+      await ready.future.timeout(const Duration(seconds: 3));
+      return snapshots;
+    }
+
+    final target = await watch(a);
+    final shared = await watch(b);
+    final unrelated = await watch(closed);
+    expect(apply(second, variables: {'site': 'A', 'kind': 'absent'}), isFalse);
+    expect(apply(second), isTrue);
+    expect(apply(second), isTrue);
+    expect(apply(updated), isTrue);
+    expect(() => apply({'title': 'Missing ID'}), throwsFormatException);
+    await Future<void>.delayed(Duration.zero);
+    expect(target, [
+      [first],
+      [first, second],
+      [updated, second],
+    ]);
+    expect(shared, [
+      [first],
+      [updated],
+    ]);
+    expect(unrelated, [[]]);
+    expect(() => target.first.clear(), throwsUnsupportedError);
+  });
+
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());
     client.registerOperation(document: 'query Q { version }');

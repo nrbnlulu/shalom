@@ -45,6 +45,18 @@ For the browser benchmark, build the matching Wasm module with
 The [raw samples](../benchmarks/codspeed/opaque_only_comparison.jsonl) include
 backend selection, per-update delivery times and native timer gaps.
 
+## Single-item delta versus read/merge/write
+
+Using the native AOT fixture above, append `rewrite` or `delta` to the
+`dartaotruntime` command. Both update the first item's title and wait for the
+last of ten watchers. `rewrite` reads the cached list, finds the ID, and
+writes the full response; `delta` passes just the changed item. Both still
+project the full watched list for delivery.
+
+On one Linux x64 run with 10,000 items and ten measured updates after three
+warm-ups, median delivery was **214 ms** for read/merge/write and **81 ms**
+for the delta. These timings include observer delivery and exclude transport.
+
 ## Dart client CI measurements
 
 The **Dart client** CodSpeed job measures elapsed time from a changed write

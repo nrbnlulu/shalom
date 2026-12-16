@@ -36,9 +36,14 @@ Future<void> main(List<String> args) async {
 }
 
 Future<Map<String, Object?>> runObservedCache(List<String> args) async {
-  if (args.length != 1) {
-    throw ArgumentError('Expected native library path');
+  if (args.isEmpty ||
+      args.length > 2 ||
+      (args.length == 2 && !{'rewrite', 'delta'}.contains(args[1]))) {
+    throw ArgumentError(
+      'Expected native library path and optional rewrite|delta',
+    );
   }
+  final mode = args.length == 2 ? args[1] : 'write';
   final count = int.parse(Platform.environment['BENCH_ITEMS'] ?? '1000');
   final samples = int.parse(Platform.environment['BENCH_SAMPLES'] ?? '20');
   final watchers = int.parse(Platform.environment['BENCH_WATCHERS'] ?? '10');
@@ -93,7 +98,28 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
     }
   }
 
-  Future<void> write() => client.writeOperation(data: _Data(data: payload));
+  Future<void> rewrite(JsonObject item) async {
+    final data = (await client.readJsonOperation(name: 'Items'))!;
+    final items = data['items'] as List;
+    items[items.indexWhere((row) => row['id'] == item['id'])] = item;
+    await client.writeJsonOperation(name: 'Items', data: data);
+  }
+
+  Future<void> write() {
+    if (revision == 0 || mode == 'write') {
+      return client.writeOperation(data: _Data(data: payload));
+    }
+    final item = payload['items'][0] as JsonObject;
+    if (mode == 'rewrite') return rewrite(item);
+    if (!client.upsertJsonListItem(
+      name: 'Items',
+      path: const ['items'],
+      item: item,
+    )) {
+      throw StateError('Missing seeded list');
+    }
+    return Future.value();
+  }
 
   final measure = <String, List<int>>{
     'changed_write': [],
@@ -185,6 +211,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
     }
     return {
       'backend': 'callbacks',
+      if (mode != 'write') 'mode': mode,
       'items': count,
       'watchers': watchers,
       'unit': 'ms',

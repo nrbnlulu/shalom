@@ -62,6 +62,7 @@ struct Command {
     name: String,
     vars: Option<Map<String, Value>>,
     anchor: Option<String>,
+    list_path: Option<Vec<String>>,
     #[serde(default)]
     watch: i64,
     #[serde(default)]
@@ -105,17 +106,28 @@ impl Owner {
                 let input = data.ok_or_else(|| anyhow!("Missing packed input"))?;
                 #[cfg(not(target_family = "wasm"))]
                 let root = input.cursor(&scope);
-                let changed = self.runtime.write_operation_to_cache(
-                    &mut self.cache,
-                    &c.name,
-                    c.anchor.as_deref(),
-                    vars,
-                    root,
-                    &self.plans,
-                )?;
+                let changed = match c.list_path {
+                    Some(path) => self.runtime.upsert_list_item(
+                        &mut self.cache,
+                        &c.name,
+                        &path,
+                        c.anchor.as_deref(),
+                        vars,
+                        root,
+                        &self.plans,
+                    )?,
+                    None => Some(self.runtime.write_operation_to_cache(
+                        &mut self.cache,
+                        &c.name,
+                        c.anchor.as_deref(),
+                        vars,
+                        root,
+                        &self.plans,
+                    )?),
+                };
                 #[cfg(not(target_family = "wasm"))]
                 input.release_unselected(&scope);
-                self.affected(&changed)
+                changed.map_or(Value::Null, |keys| self.affected(&keys))
             } else {
                 if c.start == 0 {
                     self.stage = Some(Stage {
@@ -353,7 +365,7 @@ unsafe extern "C" fn shalom_packed_cache_call(
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Handle> {
         let c: Command = serde_json::from_slice(unsafe { slice::from_raw_parts(text, len) })?;
         let owner = unsafe { &mut *owner };
-        let response = if c.op == "write" {
+        let response = if matches!(c.op.as_str(), "write" | "upsertListItem") {
             let input = if tree_len > 0 {
                 let scope = Scope::new(&owner.callbacks, &owner.counts);
                 Some(PackedInput::new(
@@ -403,7 +415,7 @@ mod browser {
         }
         pub fn command(&mut self, text: &str, data: u32) -> Result<JsValue, JsError> {
             let c: Command = serde_json::from_str(text)?;
-            let response = if c.op == "write" {
+            let response = if matches!(c.op.as_str(), "write" | "upsertListItem") {
                 self.owner.write(c, data).map(Response::Control)
             } else {
                 super::command(&mut self.owner, c, data)
