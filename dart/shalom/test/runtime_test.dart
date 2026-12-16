@@ -245,11 +245,112 @@ void main() {
 
   test('runtime initialises without error', () async {
     final client = _makeClient([]);
-    expect(
-      client.usesOpaqueCache,
-      isTrue,
-    );
+    expect(client.usesOpaqueCache, isTrue);
     await client.dispose();
+  });
+
+  test('large scalar list fallback preserves its values', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: 'scalar JSON type Query { payload: JSON }',
+      link: _NeverLink(),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Payload { payload }');
+    final payload = List.generate(512, (id) => {'key': id});
+    await client.writeJsonOperation(
+      name: 'Payload',
+      data: {'payload': payload},
+    );
+    expect(
+      (await client.readJsonOperation(name: 'Payload'))!['payload'],
+      payload,
+    );
+  });
+
+  test(
+    'list size does not shrink the depth budget for a JSON scalar',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'scalar JSON type Query { nodes: [Node!]! } type Node { id: ID!, payload: JSON }',
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(document: 'query Q { nodes { id payload } }');
+      Object payload = 0;
+      for (var depth = 0; depth < 126; depth++) {
+        payload = [payload];
+      }
+      for (final count in [511, 512]) {
+        await client.writeJsonOperation(
+          name: 'Q',
+          data: {
+            'nodes': List.generate(
+              count,
+              (i) => {'id': '$i', 'payload': i == 0 ? payload : null},
+            ),
+          },
+        );
+        final rows =
+            (await client.readJsonOperation(name: 'Q'))!['nodes'] as List;
+        expect(rows.length, count);
+        // The matcher's recursive list comparison stops after 100 levels.
+        Object? leaf = rows.first['payload'];
+        for (var depth = 0; depth < 126; depth++) {
+          leaf = (leaf as List).single;
+        }
+        expect(leaf, 0);
+      }
+    },
+  );
+
+  test(
+    'rounded numeric entity IDs fail without replacing an earlier root',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: 'scalar JSON type Query { node: Node! } type Node { id: JSON!, name: String }',
+        link: _NeverLink(),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(document: 'query Q { node { id name } }');
+      final initial = {
+        'node': {'id': '9223372036854775809', 'name': 'original'},
+      };
+      await client.writeJsonOperation(name: 'Q', data: initial);
+      await expectLater(
+        client.writeJsonOperation(
+          name: 'Q',
+          data: jsonDecode(
+            '{"node":{"id":9223372036854775809,"name":"other"}}',
+          ) as JsonObject,
+        ),
+        throwsFormatException,
+      );
+      expect(await client.readJsonOperation(name: 'Q'), initial);
+    },
+  );
+
+  test('non-finite ids stay path-keyed across the staging threshold', () async {
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: 'scalar JSON type Query { nodes: [Node!]! } type Node { id: JSON, name: String! }',
+      link: _NeverLink(),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(document: 'query Nodes { nodes { id name } }');
+    for (final count in [511, 512]) {
+      await client.writeJsonOperation(
+        name: 'Nodes',
+        data: {
+          'nodes': List.generate(
+            count,
+            (i) => {'id': i == 0 ? double.infinity : '$i', 'name': '$i'},
+          ),
+        },
+      );
+      final nodes =
+          (await client.readJsonOperation(name: 'Nodes'))!['nodes'] as List;
+      expect(nodes.first, {'id': null, 'name': '0'});
+      expect(await client.getCacheKeys(), isNot(contains('Node:Infinity')));
+    }
   });
 
   test(
@@ -821,6 +922,11 @@ void main() {
       expect((event.data as DartGraphQLLinkPayload).data, {'version': 'ok'});
       expect(event.errors!.single['message'], 'partial');
       expect(event.extensions, {'trace': 'ws'});
+      final payload =
+          (event.data as DartGraphQLLinkPayload).response
+              as rs_runtime.GraphQlResponseInput_Data;
+      expect(payload.errors!.single.toJsonValue(), {'message': 'partial'});
+      expect(payload.extensions!.toJsonValue(), {'trace': 'ws'});
     },
   );
 
@@ -850,6 +956,34 @@ void main() {
         .timeout(const Duration(seconds: 5));
     expect(_expectData(response)['version'], version);
   });
+
+  test(
+    'malformed next delivers a terminal decode error to its operation',
+    () async {
+      final link = WebSocketLink(
+        transport: _ResponseWebSocketTransport(payload: {}),
+        url: 'ws://test',
+        autoReconnect: false,
+      );
+      addTearDown(link.dispose);
+      final events = await link
+          .request(
+            request: Request(
+              query: 'subscription V {version}',
+              opName: 'V',
+              opType: OperationType.Subscription,
+              variables: {},
+            ),
+          )
+          .toList()
+          .timeout(const Duration(seconds: 3));
+      final error = events.single as LinkExceptionResponse;
+      expect(
+        (error.errors.single as ShalomTransportException).code,
+        'RESPONSE_DECODE_ERROR',
+      );
+    },
+  );
 
   test('WebSocketLink transfers decoded GraphQL errors', () async {
     final link = WebSocketLink(

@@ -9,9 +9,9 @@ import 'subscribers.dart' as fixture;
 
 class _Data implements StreamCompat, OperationInterface {
   final JsonObject data;
-  const _Data(this.data);
+  const _Data({required this.data});
   static _Data decode(ShalomJsonValue value) =>
-      _Data(value.toJsonValue() as JsonObject);
+      _Data(data: value.toJsonValue() as JsonObject);
   @override
   String operation$Name() => 'Items';
   @override
@@ -93,7 +93,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
     }
   }
 
-  Future<void> write() => client.writeOperation(data: _Data(payload));
+  Future<void> write() => client.writeOperation(data: _Data(data: payload));
 
   final measure = <String, List<int>>{
     'changed_write': [],
@@ -111,7 +111,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
             .request<_Data>(
               name: 'Items',
               decoder: _Data.decode,
-              jsonDecoder: _Data.new,
+              jsonDecoder: (data) => _Data(data: data),
               executionPolicy: .cacheFirst,
               retryDelay: const RetryDelay.disabled(),
             )
@@ -160,7 +160,7 @@ Future<Map<String, Object?>> runObservedCache(List<String> args) async {
       final result = (await client.readOperation<_Data>(
         name: 'Items',
         decoder: _Data.decode,
-        jsonDecoder: _Data.new,
+        jsonDecoder: (data) => _Data(data: data),
       ))?.data;
       final read = timer.elapsedMicroseconds;
       if (result?['items'].length != count) throw StateError('Incomplete read');

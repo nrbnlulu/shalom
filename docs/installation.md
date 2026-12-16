@@ -57,6 +57,12 @@ projections. Network links hand the cache decoded Dart maps: HTTP adapters
 can return the decoded envelope directly or a string for the link to decode;
 WebSocket data frames are decoded in Dart while Rust tracks protocol state.
 
+For source builds of an unreleased revision, build from the repository root.
+The workspace Cargo patches select the matching local Rust crates. Publishing
+a standalone Dart package requires publishing its matching Rust crate versions
+first; the registry build cannot use workspace-only patches. Native binaries
+and browser modules must match the Dart package's cache ABI.
+
 ## Web setup
 
 Shalom's Rust runtime runs as WebAssembly in the browser. Use Flutter's

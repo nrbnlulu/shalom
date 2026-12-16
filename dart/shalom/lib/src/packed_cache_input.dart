@@ -36,7 +36,7 @@ final class PackedCacheInput {
     }
     if (value == null) return (shape: null, snapshot: null);
     if (value is double && !value.isFinite) {
-      return (shape: staged ? null : true, snapshot: null);
+      return (shape: null, snapshot: null);
     }
     if (value is String || value is num || value is bool) {
       final slot = _nextSlot++;
@@ -46,7 +46,7 @@ final class PackedCacheInput {
         return (
           shape: value is String
               ? 's$slot:${_wireText(value)}'
-              : 'n$slot:$value',
+              : '${value is double && value.abs() > 9007199254740991 ? 'u' : 'n'}$slot:$value',
           snapshot: value,
         );
       }

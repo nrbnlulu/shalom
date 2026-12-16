@@ -357,6 +357,65 @@ void opaqueObserverCases() {
     );
   }
 
+  test(
+    'embedded fragment follows a replacement with unchanged entity fields',
+    () async {
+      final client = create(
+        _NeverLink(),
+        schema: '''
+        type Query { nodes: [Node!]! }
+        interface Node { id: ID! }
+        type User implements Node { id: ID!, child: Child! }
+        type Child { name: String! }
+      ''',
+      );
+      client.registerFragment(
+        document: 'fragment ChildName on Child @observe { name }',
+      );
+      client.registerOperation(
+        document: 'query Nodes { nodes { __typename id ... on User { child { name } } } }',
+      );
+      JsonObject user(String id) => {
+        '__typename': 'User',
+        'id': id,
+        'child': {'name': id},
+      };
+      final a = user('A'), b = user('B');
+      await client.writeJsonOperation(
+        name: 'Nodes',
+        data: {
+          'nodes': [a, b],
+        },
+      );
+      final events = StreamIterator(
+        client.subscribeToFragment<_TestData>(
+          ref: ObservedRefInput(
+            observableId: 'ChildName',
+            anchor: 'ROOT_QUERY.nodes[0].child',
+          ),
+          decoder: _tdJson,
+        ),
+      );
+      addTearDown(events.cancel);
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+      expect(_expectData(events.current)['name'], 'A');
+      await client.writeJsonOperation(
+        name: 'Nodes',
+        data: {
+          'nodes': [b, a],
+        },
+      );
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+      expect(_expectData(events.current)['name'], 'B');
+    },
+  );
+
   test('direct optimistic writes can be released without rollback', () async {
     final c = ShalomRuntimeClient.create(
       schemaSdl: 'type Query {person: Person} type Mutation {edit: Person} type Person {id:ID!,name:String!}',

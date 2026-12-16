@@ -115,6 +115,19 @@ void main() {
       );
       expect(event.errors!.single['message'], 'partial');
       expect(event.extensions, {'trace': 1});
+      for (final malformed in [
+        {'message': 'not a list'},
+        ['not an error object'],
+      ]) {
+        transport.responseBody = {'data': data, 'errors': malformed};
+        final response =
+            await link.request(request: _request({})).single
+                as LinkExceptionResponse;
+        expect(
+          (response.errors.single as ShalomTransportException).code,
+          'RESPONSE_DECODE_ERROR',
+        );
+      }
       transport.responseBody = 'broken';
       final invalid =
           await link.request(request: _request({})).single

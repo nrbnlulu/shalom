@@ -38,9 +38,12 @@ class WebCacheBridge implements CacheBridge {
   Object? call(String text, String op, Object? data, {int? start}) {
     try {
       final result = _owner.command(text, _host.slot(data));
-      return result.isA<JSNumber>()
-          ? _host.value(result)
-          : jsonDecode((result as JSString).toDart);
+      if (result.isA<JSNumber>()) return _host.value(result);
+      final reply = jsonDecode((result as JSString).toDart) as List;
+      if (reply.first != true) throw FormatException(reply.last as String);
+      return reply.last;
+    } on FormatException {
+      rethrow;
     } catch (error) {
       throw FormatException(error.toString());
     } finally {
@@ -101,6 +104,12 @@ class _WebValues {
         return item is String ? item.toJS : null;
       case 'id':
         final item = value(a);
+        if (item is double && !item.isFinite) return null;
+        if (item is double && item.abs() > 9007199254740991) {
+          throw const FormatException(
+            'Unsafe numeric entity id; send a quoted ID',
+          );
+        }
         return item is String || item is num ? item.toString().toJS : null;
       case 'literal':
         return slot(jsonDecode((a as JSString).toDart)).toJS;

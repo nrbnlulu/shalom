@@ -11,10 +11,10 @@ JsonObject immutableCacheData(JsonObject data) =>
 
 Object? snapshotJson(Object? value, [int depth = 0]) {
   if (depth > 128) throw const FormatException('JSON nesting exceeds 128');
-  if (value == null || value is bool || value is String || value is int) {
+  if (value == null || value is bool || value is String) {
     return value;
   }
-  if (value is double) return value.isFinite ? value : null;
+  if (value is num) return value.isFinite ? value : null;
   if (value is _FrozenList || value is _FrozenMap) return value;
   if (value is List) {
     return _FrozenList(

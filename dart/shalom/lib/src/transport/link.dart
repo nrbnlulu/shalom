@@ -25,7 +25,8 @@ sealed class GraphQLLinkPayload {
       json,
       (value) => value,
     ),
-    DartGraphQLLinkPayload(:final data) => GraphQLData(data: data),
+    DartGraphQLLinkPayload(:final data, :final errors, :final extensions) =>
+      GraphQLData(data: data, errors: errors, extensions: extensions),
     ParsedGraphQLLinkPayload(:final response) => _decodeTypedResponse(
       response,
       (value) => value,
@@ -37,10 +38,20 @@ sealed class GraphQLLinkPayload {
 /// directly, without encoding it as transport bytes or recursive FRB values.
 final class DartGraphQLLinkPayload extends ParsedGraphQLLinkPayload {
   final JsonObject data;
-  const DartGraphQLLinkPayload({required this.data}) : super._dartData();
+  final List<JsonObject>? errors;
+  final JsonObject? extensions;
+  const DartGraphQLLinkPayload({
+    required this.data,
+    this.errors,
+    this.extensions,
+  }) : super._dartData();
   @override
   rs_runtime.GraphQlResponseInput get response =>
-      rs_runtime.GraphQlResponseInput.data(data: shalomJsonValue(data));
+      rs_runtime.GraphQlResponseInput.data(
+        data: shalomJsonValue(data),
+        errors: errors?.map(shalomJsonValue).toList(),
+        extensions: extensions == null ? null : shalomJsonValue(extensions),
+      );
 }
 
 /// A raw GraphQL-over-HTTP response body.
@@ -217,7 +228,7 @@ GraphQLResponse<T> _decodeRawResponse<T>(
   String raw,
   T Function(JsonObject) decoder,
 ) {
-  return _decodeEnvelope(jsonDecode(raw), decoder);
+  return _decodeEnvelope(jsonDecode(raw), (data, _, _) => decoder(data));
 }
 
 /// Decode once at the transport edge. A JSON-aware HTTP adapter may supply
@@ -225,25 +236,34 @@ GraphQLResponse<T> _decodeRawResponse<T>(
 GraphQLResponse<GraphQLLinkPayload> decodedLinkResponse(Object? body) =>
     _decodeEnvelope(
       body is String ? jsonDecode(body) : body,
-      (data) => DartGraphQLLinkPayload(data: data),
+      (data, errors, extensions) => DartGraphQLLinkPayload(
+        data: data,
+        errors: errors,
+        extensions: extensions,
+      ),
     );
 
 GraphQLResponse<T> _decodeEnvelope<T>(
   Object? response,
-  T Function(JsonObject) decoder,
+  T Function(JsonObject, List<JsonObject>?, JsonObject?) decoder,
 ) {
   if (response is! Map<String, dynamic>) {
     throw const FormatException('GraphQL response must be a JSON object');
   }
-  final errors = switch (response['errors']) {
-    final List<dynamic> values => values.cast<JsonObject>(),
-    _ => null,
-  };
-  final extensions = response['extensions'] as JsonObject?;
+  final rawErrors = response['errors'];
+  if (rawErrors != null &&
+      (rawErrors is! List || rawErrors.any((value) => value is! JsonObject))) {
+    throw const FormatException('GraphQL errors must be a list of objects');
+  }
+  final errors = (rawErrors as List?)?.cast<JsonObject>();
+  final extensions = response['extensions'];
+  if (extensions != null && extensions is! JsonObject) {
+    throw const FormatException('GraphQL extensions must be an object');
+  }
   final data = response['data'];
   if (data is JsonObject) {
     return GraphQLData(
-      data: decoder(data),
+      data: decoder(data, errors, extensions as JsonObject?),
       errors: errors,
       extensions: extensions,
     );

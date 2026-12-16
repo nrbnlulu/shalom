@@ -90,6 +90,10 @@ fn format_path(base: &str, path: &[LocatorSegment]) -> String {
     key
 }
 
+/// The serde-backed cache is the default (`NormalizedCache::new()`). When
+/// constructing an empty cache with `Default::default()` and no typed values
+/// to infer from, annotate the binding as `NormalizedCache`. The same applies
+/// to `CacheValue` and `CacheRecord` literals containing only references.
 #[derive(Debug, Clone)]
 pub struct NormalizedCache<S = Value> {
     entries: HashMap<CacheKey, CacheRecord<S>>,

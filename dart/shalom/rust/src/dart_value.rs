@@ -25,6 +25,7 @@ pub(super) struct Callbacks {
     list: extern "C" fn(usize) -> Handle,
     set: extern "C" fn(Handle, usize, Handle, isize) -> Handle,
     object: extern "C" fn(Handle) -> Handle,
+    prune: extern "C" fn(Handle, u64, u64),
 }
 fn checked(handle: Handle) -> Result<Handle> {
     unsafe {

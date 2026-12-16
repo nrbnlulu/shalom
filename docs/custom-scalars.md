@@ -91,3 +91,8 @@ type Location {
 ```
 
 Run `shalom generate --path .` again to update your Dart types.
+
+The Dart cache accepts JSON-valued scalars nested up to 128 levels from the
+scalar root, on native and web. Send large numeric identifiers as strings:
+once a JSON number is rounded by the decoder, its original digits cannot be
+recovered. The cache rejects floating-point IDs outside the safe integer range.

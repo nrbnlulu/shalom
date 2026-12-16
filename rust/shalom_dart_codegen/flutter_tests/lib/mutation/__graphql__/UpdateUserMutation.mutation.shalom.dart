@@ -194,11 +194,16 @@ abstract class $UpdateUserMutation {
     if (invalidateOperations != null &&
         !rolledBack &&
         mutationResponse is shalom_core.GraphQLData) {
-      for (final op$ in invalidateOperations) {
-        await _client.evictOperation(
-          name: op$.operationName,
-          variables: op$.variables,
-        );
+      try {
+        for (final op$ in invalidateOperations) {
+          await _client.evictOperation(
+            name: op$.operationName,
+            variables: op$.variables,
+          );
+        }
+      } catch (_) {
+        _client.releaseOptimistic(writeId);
+        rethrow;
       }
     }
     return OptimisticMutationResponse(

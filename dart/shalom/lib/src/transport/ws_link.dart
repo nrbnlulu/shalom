@@ -291,15 +291,32 @@ class _Socket {
       if (frame is JsonObject &&
           (frame['type'] == 'next' || frame['type'] == 'error')) {
         final id = frame['id'] as String;
+        if (!wsHasActiveOperation(sansio: _sansio!, opId: id)) {
+          // A terminal error can race a locally sent Complete. There is no
+          // operation left to notify or complete; leave other streams alone.
+          if (frame['type'] == 'error') return;
+          throw FormatException(
+            'received ${frame['type']} for unknown operation $id',
+          );
+        }
         if (frame['type'] == 'next') {
-          if (!wsHasActiveOperation(sansio: _sansio!, opId: id)) {
-            throw FormatException('received next for unknown operation $id');
-          }
           final payload = frame['payload'];
           if (payload is! JsonObject) {
             throw const FormatException('next requires a GraphQL object');
           }
-          _ops[id]?.controller.add(decodedLinkResponse(payload));
+          try {
+            _ops[id]?.controller.add(decodedLinkResponse(payload));
+          } on FormatException catch (error) {
+            _ops[id]?.controller.add(
+              LinkExceptionResponse([
+                ShalomTransportException(
+                  message: '$error',
+                  code: 'RESPONSE_DECODE_ERROR',
+                ),
+              ]),
+            );
+            await _unsubscribeOp(id);
+          }
         } else {
           final errors = List<JsonObject>.from(frame['payload'] as List);
           _ops[id]?.controller.add(GraphQLError(errors: errors));

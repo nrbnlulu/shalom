@@ -10,6 +10,7 @@ typedef _Unary = Handle Function(Handle);
 typedef _Equal = Bool Function(Handle, IntPtr, Handle, IntPtr);
 typedef _List = Handle Function(UintPtr);
 typedef _Set = Handle Function(Handle, UintPtr, Handle, IntPtr);
+typedef _Prune = Void Function(Handle, Uint64, Uint64);
 
 final class _Callbacks extends Struct {
   external Pointer<NativeFunction<_Length>> length;
@@ -21,6 +22,7 @@ final class _Callbacks extends Struct {
   external Pointer<NativeFunction<_List>> list;
   external Pointer<NativeFunction<_Set>> set;
   external Pointer<NativeFunction<_Unary>> object;
+  external Pointer<NativeFunction<_Prune>> prune;
 
   static Pointer<_Callbacks> create(Arena arena) {
     final table = arena<_Callbacks>();
@@ -33,12 +35,20 @@ final class _Callbacks extends Struct {
       ..literal = Pointer.fromFunction<_Bytes>(_literal)
       ..list = Pointer.fromFunction<_List>(_list)
       ..set = Pointer.fromFunction<_Set>(_set)
-      ..object = Pointer.fromFunction<_Unary>(_object);
+      ..object = Pointer.fromFunction<_Unary>(_object)
+      ..prune = Pointer.fromFunction<_Prune>(_prune);
     return table;
   }
 
   static int _length(List value) => value.length;
   static Object? _at(List value, int index) => value[index];
+  static void _prune(List chunk, int low, int high) {
+    for (var index = 0; index < chunk.length; index++) {
+      final mask = index < 64 ? low : high;
+      if ((mask & (1 << (index % 64))) == 0) chunk[index] = null;
+    }
+  }
+
   static String _key(Pointer<Uint8> bytes, int len) =>
       utf8.decode(bytes.asTypedList(len));
   static Object? _value(Object? value, int slot) =>
@@ -48,9 +58,14 @@ final class _Callbacks extends Struct {
       equalCacheValues(_value(a, i), _value(b, j));
 
   static Object? _freeze(Object? value, Pointer<Int8> ok) {
-    final result = snapshotJson(value);
-    ok.value = 1;
-    return result;
+    try {
+      final result = snapshotJson(value);
+      ok.value = 1;
+      return result;
+    } catch (_) {
+      ok.value = 0;
+      return null;
+    }
   }
 
   static Object? _literal(Pointer<Uint8> bytes, int len) =>

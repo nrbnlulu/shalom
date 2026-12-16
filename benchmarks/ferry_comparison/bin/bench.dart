@@ -113,17 +113,17 @@ class _Link extends GraphQLLink {
 }
 
 class _Items implements StreamCompat {
-  _Items(this.data);
+  _Items({required this.data});
   final JsonObject data;
 }
 
 Stream<GraphQLResponse<_Items>> watch(ShalomRuntimeClient c) => c.request(
-  name: 'Items',
-  executionPolicy: ExecutionPolicyInput.cacheFirst,
-  decoder: (v) => _Items(v.toJsonValue() as JsonObject),
-  jsonDecoder: _Items.new,
-  retryDelay: const RetryDelay.disabled(),
-);
+      name: 'Items',
+      executionPolicy: ExecutionPolicyInput.cacheFirst,
+      decoder: (v) => _Items(data: v.toJsonValue() as JsonObject),
+      jsonDecoder: (data) => _Items(data: data),
+      retryDelay: const RetryDelay.disabled(),
+    );
 ShalomRuntimeClient shalomRuntime() =>
     ShalomRuntimeClient.create(schemaSdl: schema, link: _Link())
       ..registerOperation(document: query);

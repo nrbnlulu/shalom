@@ -26,7 +26,8 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
 
   /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
   /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
-  /// URL. [nativeLibPath] optionally overrides the native library. Native
+  /// URL. [nativeLibPath] optionally overrides the native library on native
+  /// platforms only; leave it null on web. Native
   /// cache callbacks are registered on the isolate that owns the client.
   ///
   /// Call this once in `main()` before creating any links or the runtime:
@@ -189,7 +190,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     NetworkDelivery? delivery,
   }) {
     final keep = optimistic != null || _journal.isNotEmpty;
-    var payload = keep ? _copy(data) : data;
+    final payload = keep ? _copy(data) : data;
     final vars = keep && variables != null ? _copy(variables) : variables;
     _record(() {
       try {
@@ -202,10 +203,9 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
         );
       } on FormatException catch (error) {
         if (!error.message.contains('observed fragment ref')) rethrow;
-        payload = _copy(_resolve(payload, {}, 0) as JsonObject);
         _cache.write(
           name,
-          payload,
+          _copy(_resolve(payload, {}, 0) as JsonObject),
           variables: vars,
           fragmentAnchor: anchor,
           delivery: delivery,
@@ -416,11 +416,19 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     GraphQLResponse<GraphQLLinkPayload> response,
   ) => switch (response) {
     GraphQLData(
-      data: DartGraphQLLinkPayload(:final data),
+      data: DartGraphQLLinkPayload(
+        :final data,
+        errors: final payloadErrors,
+        extensions: final payloadExtensions,
+      ),
       :final errors,
       :final extensions,
     ) =>
-      GraphQLData(data: data, errors: errors, extensions: extensions),
+      GraphQLData(
+        data: data,
+        errors: errors ?? payloadErrors,
+        extensions: extensions ?? payloadExtensions,
+      ),
     GraphQLData(:final data) => data.toJsonResponse(),
     GraphQLError(:final errors, :final extensions) => GraphQLError(
       errors: errors,
@@ -468,7 +476,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   }) {
     final old = _observers[subscriptionId.toInt()];
     if (old == null || old.anchor == null) {
-      throw StateError('No such fragment observer');
+      return Stream.error(StateError('No such fragment observer'));
     }
     return _observeOwner<T>(
       newRef.observableId,
@@ -527,30 +535,39 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       if (identical(_observers[observer.id], observer)) {
         _observers.remove(observer.id);
       }
-      await Future.wait([
-        if (values != null) values!.cancel(),
-        if (network != null) network!.cancel(),
-      ]);
-      unawaited(controller.close());
+      try {
+        await Future.wait([
+          if (values != null) values!.cancel(),
+          if (network != null) network!.cancel(),
+        ]);
+      } catch (error, stack) {
+        if (controller.hasListener && !controller.isClosed) {
+          controller.addError(error, stack);
+        }
+      } finally {
+        unawaited(controller.close());
+      }
     }
 
     Future<void> fetch() async {
       final token = ++serial;
       timer?.cancel();
-      await network?.cancel();
-      if (!active() || token != serial) return;
       bool current() => active() && token == serial;
       var failed = false;
       void error(List<Exception> errors) {
         if (!current() || failed) return;
         failed = true;
         needsNetworkResult = true;
-        unawaited(network?.cancel());
+        network?.cancel().ignore();
         controller.add(LinkExceptionResponse(errors));
         if (retry != null) timer = Timer(retry, fetch);
       }
 
       try {
+        final previous = network;
+        network = null;
+        await previous?.cancel();
+        if (!current()) return;
         final request = _cache.requestFor(name, vars);
         final transport = _link.request(request: request).asyncMap<void>((
           event,
@@ -580,7 +597,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
               case GraphQLError(:final errors, :final extensions):
                 failed = true;
                 needsNetworkResult = true;
-                unawaited(network?.cancel());
+                network?.cancel().ignore();
                 controller.add(
                   GraphQLError(errors: errors, extensions: extensions),
                 );
@@ -591,7 +608,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
             if (!current()) return;
             failed = true;
             needsNetworkResult = true;
-            unawaited(network?.cancel());
+            network?.cancel().ignore();
             controller.add(
               LinkExceptionResponse([
                 ShalomTransportException(
@@ -710,7 +727,9 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
         GraphQLResponse<JsonObject> response;
         try {
           iterator = StreamIterator(_link.request(request: request));
-          if (!await iterator.moveNext()) {
+          final received = await iterator.moveNext();
+          if (_disposed || generation != _generation) break;
+          if (!received) {
             return const LinkExceptionResponse([
               ShalomTransportException(
                 message: 'Empty mutation response',
@@ -733,7 +752,8 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
             e is Exception ? e : Exception('$e'),
           ]);
         } finally {
-          await iterator?.cancel();
+          // A slow transport close must not hold up an already received reply.
+          iterator?.cancel().ignore();
           iterator = null;
         }
         if (_disposed || generation != _generation) break;
@@ -843,7 +863,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       register();
     } finally {
       if (_cache.stats()['generation'] != previous) {
-        unawaited(_invalidate());
+        _invalidate().ignore();
         _cache = _open();
       }
     }
@@ -860,7 +880,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   void reloadSchema({required String schemaSdl}) {
     _live();
     rs_runtime.reloadSchema(handle: _handle, schemaSdl: schemaSdl);
-    unawaited(_invalidate());
+    _invalidate().ignore();
     _cache = _open();
   }
 

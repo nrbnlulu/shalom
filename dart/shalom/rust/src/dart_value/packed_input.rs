@@ -3,14 +3,14 @@ use anyhow::{Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 use shalom_runtime::json_value::JsonInput;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const CHUNK: usize = 128;
 const CONTAINER: &str = "\0";
 
 pub(crate) struct PackedInput {
     tree: Value,
-    chunks: Vec<Rc<Leaf>>,
+    chunks: Vec<(Rc<Leaf>, Cell<u128>)>,
     // Kept for the write only. A JSON-valued scalar never retains this list.
     containers: Rc<Leaf>,
 }
@@ -27,7 +27,12 @@ impl PackedInput {
         let count = (scope.api.length)(chunks);
         ensure!(count >= 0, "Invalid scalar chunks");
         let chunks = (0..count)
-            .map(|index| scope.retain(checked((scope.api.at)(chunks, index))?))
+            .map(|index| {
+                Ok((
+                    scope.retain(checked((scope.api.at)(chunks, index))?)?,
+                    Cell::new(0),
+                ))
+            })
             .collect::<Result<_>>()?;
         let containers = scope.retain(checked((scope.api.at)(values, 1))?)?;
         Ok(Self {
@@ -45,6 +50,15 @@ impl PackedInput {
             typename: false,
         }
     }
+
+    pub fn release_unselected(&self, scope: &Scope<'_>) {
+        for (chunk, used) in &self.chunks {
+            let mask = used.get();
+            if mask != u128::MAX && Rc::strong_count(chunk) > 1 {
+                (scope.api.prune)(chunk.local(), mask as u64, (mask >> 64) as u64);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -57,12 +71,14 @@ pub(crate) struct Cursor<'a> {
 
 impl Cursor<'_> {
     fn slot(self, slot: usize) -> Result<Scalar> {
-        let chunk = self
+        let (chunk, used) = self
             .input
             .chunks
             .get(slot / CHUNK)
             .ok_or_else(|| anyhow!("Missing scalar chunk"))?;
-        Ok(Scalar::Dart(chunk.clone(), (slot % CHUNK) as isize))
+        let index = slot % CHUNK;
+        used.set(used.get() | (1 << index));
+        Ok(Scalar::Dart(chunk.clone(), index as isize))
     }
 
     fn compound(self, index: i64) -> Result<Scalar> {
@@ -148,6 +164,7 @@ impl JsonInput for Cursor<'_> {
         }
         Ok(match self.tagged()? {
             Some((b's', _, text)) => Some(text.to_owned()),
+            Some((b'u', _, _)) => bail!("Unsafe numeric entity id; send a quoted ID"),
             Some((b'n', _, text)) => {
                 Some(serde_json::from_str::<serde_json::Number>(text)?.to_string())
             }

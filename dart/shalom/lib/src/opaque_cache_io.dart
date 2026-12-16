@@ -65,7 +65,7 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
             .lookupFunction<
               Pointer<Void> Function(UintPtr, Uint64, Pointer<_Callbacks>),
               Pointer<Void> Function(int, int, Pointer<_Callbacks>)
-            >('shalom_packed_cache_open');
+            >('shalom_packed_cache_open_v2');
         return open(
           // ignore: invalid_use_of_internal_member
           (runtime as RuntimeHandleImpl).frbInternalCstEncode(move: false),

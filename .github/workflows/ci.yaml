@@ -50,6 +50,10 @@ jobs:
               run: rustup toolchain install "$(grep -oP '(?<=channel = \")[^\"]+' dart/shalom/rust/rust-toolchain.toml)" --profile minimal
               shell: bash
 
+            - name: Install unzip for Flutter SDK extraction
+              if: runner.os == 'Windows'
+              run: choco install unzip --yes --no-progress
+
             - name: Setup Flutter SDK
               uses: flutter-actions/setup-flutter@v4
               with:

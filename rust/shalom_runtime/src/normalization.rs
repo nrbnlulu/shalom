@@ -100,8 +100,29 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         input: I,
         plans: &SelectionPlans,
     ) -> anyhow::Result<HashSet<CacheKey>> {
+        // Only selected fields participate in a root write. Keep the others
+        // out of its rollback snapshot (they can contain large, unrelated lists).
+        let untouched = if matches!(root, "ROOT_QUERY" | "ROOT_MUTATION" | "ROOT_SUBSCRIPTION") {
+            cache.remove(root).map(|mut record| {
+                let mut selected = CacheRecord::new();
+                for selection in &selections {
+                    let key = field_cache_key(
+                        selection.self_selection_name(),
+                        &selection.arguments,
+                        variables,
+                    );
+                    if let Some(value) = record.remove(&key) {
+                        selected.insert(key, value);
+                    }
+                }
+                cache.insert(root.to_owned(), selected);
+                record
+            })
+        } else {
+            None
+        };
         let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, true, None);
-        match normalizer.normalize_root(plans, root, selections, input) {
+        let result = match normalizer.normalize_root(plans, root, selections, input) {
             Ok(_) => {
                 normalizer.commit_refs();
                 Ok(normalizer.changed)
@@ -116,7 +137,12 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
                 }
                 Err(error)
             }
+        };
+        if let Some(mut untouched) = untouched {
+            untouched.extend(cache.remove(root).unwrap_or_default());
+            cache.insert(root.to_owned(), untouched);
         }
+        result
     }
 
     /// Only for an unpublished staging cache: the caller discards the whole

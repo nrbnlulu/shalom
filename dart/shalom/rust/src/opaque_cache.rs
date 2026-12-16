@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use shalom_runtime::{
     CacheRegistry,
-    cache::NormalizedCache,
+    cache::{CacheLocator, NormalizedCache},
     gc::{SubscriptionTracker, collect_garbage},
     json_value::JsonOutput,
     selection::SelectionPlans,
@@ -47,6 +47,7 @@ struct Owner {
     deps: HashMap<i64, HashSet<String>>,
     // Embedded fragment watches also pin their backing record/root field for GC.
     backing_keys: HashMap<i64, String>,
+    embedded_anchors: HashMap<i64, (String, CacheLocator, bool)>,
     tracker: SubscriptionTracker,
     checkpoint: Option<Cache>,
     stage: Option<Stage>,
@@ -81,6 +82,13 @@ impl Owner {
                             .backing_keys
                             .get(id)
                             .is_some_and(|key| changed.contains(key))
+                        || self
+                            .embedded_anchors
+                            .get(id)
+                            .is_some_and(|(key, old, present)| {
+                                self.cache.ref_locator(key) != Some(old)
+                                    || self.cache.fragment_anchor(key).is_some() != *present
+                            })
                 })
                 .map(|(id, _)| json!(id))
                 .collect(),
@@ -105,6 +113,8 @@ impl Owner {
                     root,
                     &self.plans,
                 )?;
+                #[cfg(not(target_family = "wasm"))]
+                input.release_unselected(&scope);
                 self.affected(&changed)
             } else {
                 if c.start == 0 {
@@ -131,6 +141,8 @@ impl Owner {
                 )?);
                 if c.last {
                     let stage = self.stage.take().expect("stage checked above");
+                    #[cfg(not(target_family = "wasm"))]
+                    stage.input.release_unselected(&scope);
                     self.cache = stage.cache;
                     self.affected(&stage.changed)
                 } else {
@@ -155,6 +167,22 @@ impl Owner {
             if c.watch != 0 {
                 let mut deps = result.used_refs;
                 deps.extend(result.missing_refs);
+                if let Some((key, loc)) = c
+                    .anchor
+                    .as_ref()
+                    .and_then(|key| self.cache.ref_locator(key).map(|loc| (key, loc)))
+                {
+                    self.embedded_anchors.insert(
+                        c.watch,
+                        (
+                            key.clone(),
+                            loc.clone(),
+                            self.cache.fragment_anchor(key).is_some(),
+                        ),
+                    );
+                } else {
+                    self.embedded_anchors.remove(&c.watch);
+                }
                 let backing = c
                     .anchor
                     .as_deref()
@@ -193,6 +221,7 @@ impl Owner {
                 Value::Null
             }
             "unwatch" => {
+                self.embedded_anchors.remove(&c.watch);
                 self.tracker.unsubscribe(self.backing_keys.remove(&c.watch));
                 if let Some(d) = self.deps.remove(&c.watch) {
                     self.tracker.unsubscribe(d);
@@ -256,6 +285,7 @@ fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
         cache: Default::default(),
         deps: Default::default(),
         backing_keys: Default::default(),
+        embedded_anchors: Default::default(),
         plans: Default::default(),
         tracker: SubscriptionTracker::new(Duration::from_millis(grace)),
         counts: Rc::default(),
@@ -266,7 +296,7 @@ fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
 }
 #[cfg(not(target_family = "wasm"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn shalom_packed_cache_open(
+unsafe extern "C" fn shalom_packed_cache_open_v2(
     runtime: usize,
     grace: u64,
     callbacks: *const Callbacks,
@@ -378,9 +408,10 @@ mod browser {
             } else {
                 super::command(&mut self.owner, c, data)
             };
-            match response.map_err(|e| JsError::new(&e.to_string()))? {
-                Response::Host(slot) => Ok(slot.into()),
-                Response::Control(value) => Ok(serde_json::to_string(&value)?.into()),
+            match response {
+                Ok(Response::Host(slot)) => Ok(slot.into()),
+                Ok(Response::Control(value)) => Ok(serde_json::to_string(&(true, value))?.into()),
+                Err(error) => Ok(serde_json::to_string(&(false, error.to_string()))?.into()),
             }
         }
     }

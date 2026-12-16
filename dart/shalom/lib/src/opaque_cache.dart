@@ -331,9 +331,20 @@ final class _OpaqueCache implements OpaqueCacheApi {
     late final _PendingWrite pending;
     try {
       // Take ownership before the first yield: callers may mutate the original.
+      final Object prepared;
+      try {
+        prepared = _bridge.prepareStagedWrite(data);
+      } on FormatException catch (error) {
+        if (error.message != 'JSON nesting exceeds 128') rethrow;
+        // A selected scalar can fit the freeze limit even when the response
+        // wrapping it does not. Use the same path as a smaller list.
+        if (current?.call() == false) return;
+        _commit(name, data, variables, null, -1, 0, true, delivery);
+        return;
+      }
       pending = _PendingWrite(
         name: name,
-        data: _bridge.prepareStagedWrite(data),
+        data: prepared,
         variables: snapshotJson(variables) as JsonObject?,
         length: root.length,
         current: current,
@@ -487,26 +498,40 @@ final class _OpaqueCache implements OpaqueCacheApi {
       for (final id in result) {
         final group = _byId[id];
         if (group == null) continue;
-        try {
-          _refresh(
-            group,
-            compare: group.anchor != null,
-            delivery: identical(group, source) ? delivery : null,
-          );
-        } catch (error, stack) {
-          group.validatedAt = -1;
-          group.current = null;
-          for (final listener in group.listeners.values) {
-            listener.addError(error, stack);
-          }
-        }
+        _refreshListeners(
+          group,
+          compare: group.anchor != null,
+          delivery: identical(group, source) ? delivery : null,
+        );
       }
     }
     if (source != null &&
         delivery != null &&
         source.listeners.containsKey(delivery.observer) &&
         !(result is List && result.contains(source.id))) {
-      _refresh(source, delivery: delivery, onlyOrigin: true);
+      _refreshListeners(source, delivery: delivery, onlyOrigin: true);
+    }
+  }
+
+  void _refreshListeners(
+    _Projection group, {
+    bool compare = false,
+    NetworkDelivery? delivery,
+    bool onlyOrigin = false,
+  }) {
+    try {
+      _refresh(
+        group,
+        compare: compare,
+        delivery: delivery,
+        onlyOrigin: onlyOrigin,
+      );
+    } catch (error, stack) {
+      group.validatedAt = -1;
+      group.current = null;
+      for (final listener in group.listeners.values) {
+        listener.addError(error, stack);
+      }
     }
   }
 
@@ -523,7 +548,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     try {
       // Refreshing can retire a deleted fragment and remove it from _byId.
       for (final group in _byId.values.toList()) {
-        _refresh(group, compare: true);
+        _refreshListeners(group, compare: true);
       }
     } finally {
       _busy = false;

@@ -3170,6 +3170,42 @@ fn serde_cache_helpers_are_send() {
 }
 
 #[test]
+fn rejected_external_write_preserves_selected_and_unrelated_root_fields() {
+    let seed = "query Seed { version users { id name } }";
+    let (rt, _) = build_ctx(
+        "type Query { version: String users: [User!]! } type User { id: ID!, name: String }",
+        seed,
+    );
+    rt.register_operation(seed).unwrap();
+    rt.register_operation("query Users { users { id name } }")
+        .unwrap();
+    let mut cache = shalom_runtime::cache::NormalizedCache::new();
+    let plans = Default::default();
+    let original = json!({"version":"v1","users":[{"id":"1","name":"Alice"}]});
+    rt.write_operation_to_cache(&mut cache, "Seed", None, None, &original, &plans)
+        .unwrap();
+    let invalid = json!({"users":[{"id":"1","name":"staged"},{"id":"2","name":"new"},false]});
+    assert!(
+        rt.write_operation_to_cache(&mut cache, "Users", None, None, &invalid, &plans)
+            .is_err()
+    );
+    assert!(cache.get("User:2").is_none());
+    assert_eq!(
+        rt.read_operation_from_cache(
+            &cache,
+            "Seed",
+            None,
+            None,
+            shalom_runtime::json_value::SerdeOutput,
+            &plans
+        )
+        .unwrap()
+        .data,
+        original
+    );
+}
+
+#[test]
 fn staged_windows_reject_invalid_ranges_before_editing_the_cache() {
     let (rt, _) = build_ctx(
         "type Query { users: [User!] } type User { id: ID! }",

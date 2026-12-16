@@ -16,7 +16,7 @@ class _Idle extends GraphQLLink {
 
 class _Items implements StreamCompat {
   final JsonObject data;
-  const _Items(this.data);
+  const _Items({required this.data});
 }
 
 void main() {
@@ -55,8 +55,8 @@ void main() {
                   name: 'Items',
                   executionPolicy: .cacheFirst,
                   retryDelay: const RetryDelay.disabled(),
-                  decoder: (v) => _Items(v.toJsonValue() as JsonObject),
-                  jsonDecoder: _Items.new,
+                  decoder: (v) => _Items(data: v.toJsonValue() as JsonObject),
+                  jsonDecoder: (data) => _Items(data: data),
                 )
                 .listen((e) {
                   if (e is! GraphQLData<_Items>) {
