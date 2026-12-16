@@ -1651,6 +1651,7 @@ dependencies = [
  "serde_json",
  "shalom_core",
  "simple_logger",
+ "time",
  "tokio",
  "tokio-stream",
  "wasm-bindgen-futures",

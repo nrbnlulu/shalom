@@ -53,6 +53,8 @@ struct Command {
     name: String,
     vars: Option<Map<String, Value>>,
     anchor: Option<String>,
+    field: Option<String>,
+    timestamp_field: Option<String>,
     #[serde(default)]
     watch: i64,
     #[serde(default)]
@@ -172,6 +174,24 @@ impl Owner {
         let vars = c.vars.as_ref();
         Ok(match c.op.as_str() {
             "write" => return self.write(c, data),
+            "upsertList" => {
+                let scope = Scope::new(&self.callbacks, &self.counts);
+                let result = self.runtime.upsert_query_list(
+                    &mut self.cache,
+                    &c.name,
+                    c.field
+                        .as_deref()
+                        .ok_or_else(|| anyhow!("Missing list field"))?,
+                    vars,
+                    scope.input(data),
+                    c.timestamp_field.as_deref(),
+                    &self.plans,
+                )?;
+                match result {
+                    Some(changed) => self.affected(&changed),
+                    None => Value::Null,
+                }
+            }
             "cancel" => {
                 self.stage = None;
                 Value::Null

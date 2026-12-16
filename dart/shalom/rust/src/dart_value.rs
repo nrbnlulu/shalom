@@ -204,6 +204,9 @@ impl JsonInput for Cursor<'_> {
     fn string(self) -> Result<Option<String>> {
         (self.kind() == 3).then(|| self.metadata()).transpose()
     }
+    fn retained_string(self, value: &Scalar) -> Result<Option<String>> {
+        self.scope.input(self.scope.scalar(value)?).string()
+    }
     fn id(self) -> Result<Option<String>> {
         match self.kind() {
             3 | 4 => Ok(Some(self.metadata()?)),

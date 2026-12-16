@@ -76,6 +76,10 @@ pub trait JsonInput: Copy {
     fn item(self, index: usize) -> anyhow::Result<Self>;
     fn scalar(self) -> anyhow::Result<Self::Scalar>;
     fn string(self) -> anyhow::Result<Option<String>>;
+    /// String inspection of an already retained value, in the same host scope.
+    fn retained_string(self, value: &Self::Scalar) -> anyhow::Result<Option<String>> {
+        Ok(value.string())
+    }
     fn id(self) -> anyhow::Result<Option<String>>;
 }
 

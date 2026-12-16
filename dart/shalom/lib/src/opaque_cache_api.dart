@@ -42,6 +42,13 @@ abstract interface class OpaqueCacheApi {
     JsonObject? variables,
     bool Function()? current,
   });
+  bool upsertList(
+    String name,
+    String field,
+    List<JsonObject> items, {
+    JsonObject? variables,
+    String? timestampField,
+  });
   bool delete(String id);
   bool evict(String name, {JsonObject? variables});
   int collectGarbage();

@@ -38,6 +38,179 @@ void opaqueObserverCases() {
     return c;
   }
 
+  const alertSchema = '''
+    type Query { alerts(site: ID!): [Alert!]! }
+    type Subscription { updates: Alert! }
+    type Alert { id: ID!, updateTime: String!, text: String! }
+  ''';
+  const alertsQuery = r'''
+    query Alerts($site: ID!) @observe { alerts(site: $site) { ...AlertFields @unwrap } }
+  ''';
+  const alertFragment = '''
+    fragment AlertFields on Alert @observe { id updateTime text }
+  ''';
+  JsonObject alert(String id, int second, String text) => {
+    'id': id,
+    'updateTime': '2026-12-16T00:00:${second.toString().padLeft(2, '0')}Z',
+    'text': text,
+  };
+
+  test(
+    'query list delta commits once, atomically, in timestamp and list order',
+    () async {
+      final client = create(_NeverLink(), schema: alertSchema);
+      client.registerFragment(document: alertFragment);
+      client.registerOperation(document: alertsQuery);
+      final siteA = {'site': 'A'};
+      final siteB = {'site': 'B'};
+      final original = alert('1', 10, 'first');
+      final other = alert('9', 10, 'other');
+      for (final (vars, rows) in [
+        (siteA, [original]),
+        (siteB, [other, original]),
+      ]) {
+        await client.writeJsonOperation(
+          name: 'Alerts',
+          variables: vars,
+          data: {'alerts': rows},
+        );
+      }
+      final first = Completer<void>();
+      final updated = Completer<void>();
+      final inPlace = Completer<void>();
+      final snapshots = <_TestData>[];
+      final subscription = client
+          .request<_TestData>(
+            name: 'Alerts',
+            jsonVariables: siteA,
+            decoder: _tdJson,
+            executionPolicy: .cacheFirst,
+          )
+          .listen((event) {
+            if (event is GraphQLData<_TestData>) {
+              snapshots.add(event.data);
+              if (snapshots.length == 1) first.complete();
+              if (snapshots.length == 2) updated.complete();
+              if (snapshots.length == 3) inPlace.complete();
+            }
+          });
+      addTearDown(subscription.cancel);
+      await first.future.timeout(const Duration(seconds: 3));
+      bool apply(List<JsonObject> items, {bool Function()? current}) =>
+          client.upsertJsonQueryList(
+            name: 'Alerts',
+            field: 'alerts',
+            variables: siteA,
+            items: items,
+            timestampField: 'updateTime',
+            current: current,
+          );
+
+      expect(
+        () => apply([
+          alert('1', 11, 'uncommitted'),
+          alert('2', 11, 'uncommitted new'),
+          {'text': 'missing id'},
+        ]),
+        throwsFormatException,
+      );
+      expect(await client.readJsonOperation(name: 'Alerts', variables: siteA), {
+        'alerts': [original],
+      });
+      final newest = alert('1', 14, 'newest');
+      final second = alert('2', 13, 'second');
+      final third = alert('3', 12, 'third');
+      expect(
+        apply([
+          alert('1', 9, 'older than cache'),
+          alert('2', 11, 'will be replaced'),
+          newest,
+          third,
+          second,
+          alert('2', 12, 'older in batch'),
+        ]),
+        isTrue,
+      );
+      await updated.future.timeout(const Duration(seconds: 3));
+      expect(snapshots.first['alerts'], [original]);
+      expect(snapshots.last['alerts'], [newest, second, third]);
+      expect(await client.readJsonOperation(name: 'Alerts', variables: siteB), {
+        'alerts': [other, newest],
+      });
+      expect(apply([newest, second, third]), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(snapshots, hasLength(2));
+      final later = alert('2', 15, 'in-place change');
+      expect(apply([later]), isTrue);
+      await inPlace.future.timeout(const Duration(seconds: 3));
+      expect(snapshots.last['alerts'], [newest, later, third]);
+
+      await client.evictOperation(
+        name: 'Alerts',
+        variables: shalomJsonValue(siteA),
+      );
+      expect(apply([newest]), isFalse);
+      await client.writeJsonOperation(
+        name: 'Alerts',
+        variables: siteA,
+        data: {'alerts': []},
+      );
+      expect(apply([newest], current: () => false), isFalse);
+      expect(await client.readJsonOperation(name: 'Alerts', variables: siteA), {
+        'alerts': [],
+      });
+    },
+  );
+
+  test(
+    'uncached subscription leaves shared records untouched until upsert',
+    () async {
+      final link = _ControlledLink();
+      final client = create(link, schema: alertSchema);
+      client.registerFragment(document: alertFragment);
+      client.registerOperation(document: alertsQuery);
+      client.registerOperation(
+        document: 'subscription Deltas { updates { id updateTime text } }',
+      );
+      final vars = {'site': 'A'};
+      final original = alert('1', 10, 'first');
+      final delta = alert('1', 11, 'new');
+      await client.writeJsonOperation(
+        name: 'Alerts',
+        variables: vars,
+        data: {
+          'alerts': [original],
+        },
+      );
+      final events = StreamIterator(client.subscribeUncached(name: 'Deltas'));
+      addTearDown(events.cancel);
+      final received = events.moveNext();
+      await link.waitForCalls(1);
+      link.streams.single.add(
+        GraphQLData(data: DartGraphQLLinkPayload(data: {'updates': delta})),
+      );
+      expect(await received.timeout(const Duration(seconds: 3)), isTrue);
+      expect(await client.readJsonOperation(name: 'Alerts', variables: vars), {
+        'alerts': [original],
+      });
+      expect(await client.readJsonOperation(name: 'Deltas'), isNull);
+      final response = events.current as GraphQLData<JsonObject>;
+      expect(
+        client.upsertJsonQueryList(
+          name: 'Alerts',
+          field: 'alerts',
+          variables: vars,
+          items: [response.data['updates'] as JsonObject],
+          timestampField: 'updateTime',
+        ),
+        isTrue,
+      );
+      expect(await client.readJsonOperation(name: 'Alerts', variables: vars), {
+        'alerts': [delta],
+      });
+    },
+  );
+
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());
     client.registerOperation(document: 'query Q { version }');

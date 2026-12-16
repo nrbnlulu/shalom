@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use shalom_core::{
     context::SharedShalomGlobalContext,
@@ -107,16 +108,148 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
                 Ok(normalizer.changed)
             }
             Err(error) => {
-                for (key, previous) in normalizer.snapshot {
-                    if let Some(record) = previous {
-                        normalizer.cache.insert(key, record);
-                    } else {
-                        normalizer.cache.remove(&key);
-                    }
-                }
+                normalizer.restore_snapshot();
                 Err(error)
             }
         }
+    }
+
+    fn restore_snapshot(self) {
+        for (key, previous) in self.snapshot {
+            if let Some(record) = previous {
+                self.cache.insert(key, record);
+            } else {
+                self.cache.remove(&key);
+            }
+        }
+    }
+
+    /// Apply a batch to an existing query list. Only entity records touched by
+    /// the input need a before-image, and the list is extended after validation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn upsert_list<I: JsonInput<Scalar = S>>(
+        global_ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        field: &FieldSelection,
+        item: &FieldSelection,
+        input: I,
+        timestamp_field: Option<&str>,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<CacheKey>>> {
+        const ROOT: &str = "ROOT_QUERY";
+        let key = field_cache_key(field.self_selection_name(), &field.arguments, variables);
+        let Some(CacheValue::List(existing)) = cache.get(ROOT).and_then(|r| r.get(&key)) else {
+            return Ok(None);
+        };
+        let SelectionKind::Object(object) = &item.kind else {
+            anyhow::bail!("list upserts require concrete object items");
+        };
+        let typename = &object.common.schema_typename;
+        let plan = plans.object(item, typename, &global_ctx);
+        if let Some(name) = timestamp_field {
+            anyhow::ensure!(
+                plan.fields
+                    .iter()
+                    .any(|field| field.self_selection_name() == name
+                        && field.arguments.is_empty()
+                        && matches!(field.kind, SelectionKind::Scalar(_))),
+                "timestamp field must be an unargumented scalar selected by the query"
+            );
+        }
+        let len = existing.len();
+        let mut positions = HashMap::with_capacity(len);
+        for (index, node) in existing.iter().enumerate() {
+            match node {
+                CacheValue::Ref(entity) => {
+                    positions.entry(entity.clone()).or_insert(index);
+                }
+                CacheValue::Scalar(scalar) if scalar.is_null() => {}
+                _ => anyhow::bail!("list upserts require identified existing items"),
+            }
+        }
+        let list = input
+            .field("items")?
+            .ok_or_else(|| anyhow::anyhow!("missing upsert items"))?;
+        let count = list
+            .list_len()?
+            .ok_or_else(|| anyhow::anyhow!("upsert items must be a list"))?;
+        let locator = CacheLocator::root(ROOT.to_owned()).child_field(key.clone());
+        let mut normalizer = Normalizer::with_input(global_ctx, cache, variables, true, None);
+        let mut appended = Vec::new();
+        let result = (|| {
+            for index in 0..count {
+                let raw = list.item(index)?;
+                anyhow::ensure!(raw.is_object(), "upsert item {index} must be an object");
+                let id = raw
+                    .field("id")?
+                    .map(I::id)
+                    .transpose()?
+                    .flatten()
+                    .ok_or_else(|| anyhow::anyhow!("upsert item {index} is missing id"))?;
+                let entity = format!("{typename}:{id}");
+                if let Some(actual) = input_string(raw.field("__typename")?)? {
+                    anyhow::ensure!(
+                        actual == *typename,
+                        "upsert item {index} has the wrong __typename"
+                    );
+                }
+                if let Some(name) = timestamp_field {
+                    let timestamp = input_string(raw.field(name)?)?.ok_or_else(|| {
+                        anyhow::anyhow!("upsert item {index} is missing timestamp {name}")
+                    })?;
+                    let incoming = OffsetDateTime::parse(&timestamp, &Rfc3339)?;
+                    if let Some(previous) = normalizer.cache.get(&entity).and_then(|r| r.get(name))
+                    {
+                        match previous {
+                            CacheValue::Scalar(value) if value.is_null() => {}
+                            CacheValue::Scalar(value) => {
+                                let cached = raw.retained_string(value)?.ok_or_else(|| {
+                                    anyhow::anyhow!("cached timestamp {name} is not a string")
+                                })?;
+                                if incoming <= OffsetDateTime::parse(&cached, &Rfc3339)? {
+                                    continue;
+                                }
+                            }
+                            _ => anyhow::bail!("cached timestamp {name} is not a scalar"),
+                        }
+                    }
+                }
+                let position = positions
+                    .get(&entity)
+                    .copied()
+                    .unwrap_or(len + appended.len());
+                let result = normalizer.normalize_object_field(
+                    plans,
+                    item,
+                    raw,
+                    None,
+                    ROOT,
+                    &format!("{key}[{position}]"),
+                    locator.child_index(position),
+                )?;
+                if let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(entity) {
+                    slot.insert(position);
+                    appended.push(result.cache_value);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            normalizer.restore_snapshot();
+            return Err(error);
+        }
+        if !appended.is_empty() {
+            let Some(CacheValue::List(items)) =
+                normalizer.cache.get_mut(ROOT).and_then(|r| r.get_mut(&key))
+            else {
+                unreachable!("upserts cannot replace the query root list");
+            };
+            items.extend(appended);
+            normalizer.changed.insert(format!("{ROOT}.{key}"));
+        }
+        normalizer.commit_refs();
+        Ok(Some(normalizer.changed))
     }
 
     /// Only for an unpublished staging cache: the caller discards the whole

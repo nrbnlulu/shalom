@@ -155,6 +155,9 @@ impl JsonInput for Cursor<'_> {
     fn string(self) -> Result<Option<String>> {
         Ok(self.get("string")?.as_string())
     }
+    fn retained_string(self, value: &Scalar) -> Result<Option<String>> {
+        self.scope.input(self.scope.scalar(value)?).string()
+    }
     fn id(self) -> Result<Option<String>> {
         Ok(self.get("id")?.as_string())
     }

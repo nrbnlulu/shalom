@@ -250,6 +250,46 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? variables,
   }) => _writeAsync(name, data, variables);
 
+  /// Apply [items] to the existing list selected by [field] in query [name]
+  /// and [variables], in one synchronous commit. [field] is the root field
+  /// name used by Shalom's cache. Items must have an `id` and use the query's
+  /// item selection shape. Existing IDs keep their list positions; new IDs
+  /// append in encounter order. The list must hold normalized concrete objects.
+  ///
+  /// If [timestampField] is supplied, items must include that selected scalar
+  /// as an RFC 3339 string. A timestamp at or before the cached entity's is
+  /// ignored, including duplicate IDs in the same batch. Without it, writes
+  /// are applied in input order. Use [current] to reject queued work from a
+  /// superseded subscription or acknowledgment generation.
+  ///
+  /// Returns false if [current] rejects the batch or the list is absent or
+  /// null (for example after eviction). True can include an all-stale/no-op
+  /// batch. Observe the query for publication of changed snapshots.
+  bool upsertJsonQueryList({
+    required String name,
+    required String field,
+    required List<JsonObject> items,
+    JsonObject? variables,
+    String? timestampField,
+    bool Function()? current,
+  }) {
+    _live();
+    if (current?.call() == false) return false;
+    final keep = _journal.isNotEmpty;
+    final rows = keep ? [for (final item in items) _copy(item)] : items;
+    final vars = keep && variables != null ? _copy(variables) : variables;
+    bool apply() => _cache.upsertList(
+      name,
+      field,
+      rows,
+      variables: vars,
+      timestampField: timestampField,
+    );
+    final present = apply();
+    if (present && keep) _journal.add(_OwnerWrite(null, apply));
+    return present;
+  }
+
   Future<void> _writeAsync(
     String name,
     JsonObject data,
@@ -448,6 +488,23 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     refetch: autoRefetch,
   );
 
+  /// Stream a registered subscription's decoded responses without normalizing
+  /// them or observing a cache entry. Use this when the caller must order or
+  /// reject deltas before applying them to the shared cache.
+  Stream<GraphQLResponse<JsonObject>> subscribeUncached({
+    required String name,
+    JsonObject? variables,
+    RetryDelay retryDelay = const RetryDelay.inherit(),
+  }) => _observeOwner(
+    name,
+    variables == null ? null : _copy(variables),
+    null,
+    (data) => data,
+    cacheFirst: false,
+    cacheResults: false,
+    retry: _retry(retryDelay),
+  );
+
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
     required rs_runtime.ObservedRefInput ref,
     required T Function(ShalomJsonValue) decoder,
@@ -486,6 +543,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     String? anchor,
     T Function(JsonObject) decode, {
     required bool cacheFirst,
+    bool cacheResults = true,
     Duration? retry,
     Duration? refetch,
     _OwnerObserver? replaces,
@@ -552,6 +610,12 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
 
       try {
         final request = _cache.requestFor(name, vars);
+        if (!cacheResults && request.opType != OperationType.Subscription) {
+          error([
+            const FormatException('subscribeUncached requires a subscription'),
+          ]);
+          return;
+        }
         final transport = _link.request(request: request).asyncMap<void>((
           event,
         ) async {
@@ -559,6 +623,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
           try {
             switch (_response(event)) {
               case final GraphQLData<JsonObject> response:
+                if (!cacheResults) {
+                  emit(response);
+                  return;
+                }
                 final deliver =
                     needsNetworkResult ||
                     response.errors != null ||
@@ -606,6 +674,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
           (_) {},
           onError: (Object e) => error([e is Exception ? e : Exception('$e')]),
           onDone: () {
+            if (!cacheResults && current() && !failed) {
+              unawaited(stop());
+              return;
+            }
             if (current() &&
                 !failed &&
                 refetch != null &&
@@ -632,6 +704,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
             );
           }
           _observers[observer.id] = observer;
+          if (!cacheResults) {
+            unawaited(fetch());
+            return;
+          }
           var skipReplay = false;
           values = _cache
               .watch(

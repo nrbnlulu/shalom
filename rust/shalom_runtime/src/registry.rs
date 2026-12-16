@@ -168,6 +168,54 @@ impl CacheRegistry {
         )
     }
 
+    /// Atomically upsert selected entities into an existing query-root list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_query_list<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        field: &str,
+        variables: Option<&Map<String, Value>>,
+        input: S::Input<'a>,
+        timestamp_field: Option<&str>,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<String>>> {
+        use shalom_core::operation::types::{FieldSelection, OperationType, SelectionKind};
+        plans.bind_registry(&self.cache_generation);
+        let ctx = self.global_ctx();
+        let op = self.operation_by_name(name)?;
+        anyhow::ensure!(
+            matches!(op.op_type(), OperationType::Query),
+            "list upserts require a query"
+        );
+        let selection = resolve_object_selections(op.get_root(), &ctx)
+            .into_iter()
+            .find(|selection| selection.self_selection_name() == field)
+            .ok_or_else(|| anyhow::anyhow!("query {name} has no root field {field}"))?;
+        let SelectionKind::List(list) = &selection.kind else {
+            anyhow::bail!("query field {field} is not a list");
+        };
+        let item = FieldSelection::new(
+            selection.selection_common.clone(),
+            list.of_kind.clone(),
+            Vec::new(),
+        );
+        anyhow::ensure!(
+            matches!(item.kind, SelectionKind::Object(_)),
+            "list upserts require concrete object items"
+        );
+        crate::normalization::Normalizer::upsert_list(
+            ctx,
+            cache,
+            variables,
+            &selection,
+            &item,
+            input,
+            timestamp_field,
+            plans,
+        )
+    }
+
     /// Normalize one absolute list window into an unpublished staging cache.
     pub fn write_operation_window<'a, S: crate::json_value::ShalomCacheValue + 'a>(
         &self,
