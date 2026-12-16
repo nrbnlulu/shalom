@@ -24,6 +24,7 @@ theme:
 
 extra_css:
     - styles/terminal.css
+    - styles/benchmarks.css
 
 extra_javascript:
     - scripts/cursor.js

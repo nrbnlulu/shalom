@@ -1,11 +1,13 @@
 name: ferry_comparison
-description: Shalom vs Ferry cache benchmark.
+description: Shalom vs Ferry cache benchmark in Flutter.
 publish_to: none
 
 environment:
-    sdk: ^3.5.0
+    sdk: ^3.13.0
 
 dependencies:
+    flutter:
+        sdk: flutter
     ferry_cache: ^0.10.1
     ferry_exec: ^0.7.0
     gql: ^1.0.1
