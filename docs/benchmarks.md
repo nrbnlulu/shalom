@@ -8,12 +8,45 @@ The comparison baseline (#184, `83aa632`) uses opaque batches on native
 with `--batch` and the old FRB/serde cache on web. No 50 ms batching or
 dataloader was enabled on either revision.
 
-| Median write to last of ten watchers | Items | #184 | Opaque-only |
-|---|---:|---:|---:|
-| Native AOT | 1,000 | 11.15 ms | 11.51 ms |
-| Native AOT | 10,000 | 192.47 ms | 173.96 ms |
-| Chromium (dart2js + Rust Wasm) | 1,000 | 158.40 ms | 50.00 ms |
-| Chromium (dart2js + Rust Wasm) | 10,000 | 2,030.45 ms | 491.55 ms |
+Median time from a changed write to the last of ten watchers. Each chart
+starts at zero and uses its own linear scale.
+
+<div class="benchmark-key">
+  <span class="benchmark-current">#187 · Opaque-only</span>
+  <span class="benchmark-baseline">#184 · Baseline</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 200">
+    <figcaption><strong>Native AOT</strong><small>0–200 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 11.51"><span class="benchmark-label">#187: </span>11.51</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 11.15"><span class="benchmark-label">#184: </span>11.15</dd>
+      </div>
+      <div>
+        <dt>10,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 173.96"><span class="benchmark-label">#187: </span>173.96</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 192.47"><span class="benchmark-label">#184: </span>192.47</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 2500">
+    <figcaption><strong>Chromium</strong><small>dart2js + Rust Wasm · 0–2,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 50.00"><span class="benchmark-label">#187: </span>50.00</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 158.40"><span class="benchmark-label">#184: </span>158.40</dd>
+      </div>
+      <div>
+        <dt>10,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 491.55"><span class="benchmark-label">#187: </span>491.55</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2030.45"><span class="benchmark-label">#184: </span>2,030.45</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
 
 Both checkouts built from source with the same stock Dart 3.15.0-118.1.beta,
 release Rust, Linux x64 / Core Ultra 7 255HX, CPUs 0–7. Four fresh processes
@@ -91,17 +124,74 @@ this Flutter release run.
 
 ### Cache writes and reads
 
-| Scenario (ms) | Items | Ferry | Shalom |
-| --- | ---: | ---: | ---: |
-| Write, empty cache | 1,000 | 41.70 | 10.82 |
-| Write, empty cache | 4,000 | 553.70 | 33.64 |
-| Write, empty cache | 10,000 | 4,533.48 | 91.83 |
-| Write, identical data | 1,000 | 83.96 | 9.94 |
-| Write, identical data | 4,000 | 1,355.89 | 43.26 |
-| Write, identical data | 10,000 | 13,214.14 | 122.64 |
-| Read, full cache | 1,000 | 2.03 | 8.04 |
-| Read, full cache | 4,000 | 10.94 | 28.66 |
-| Read, full cache | 10,000 | 31.77 | 85.97 |
+Shorter bars mean less time. Each chart has its own scale.
+
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 5000">
+    <figcaption><strong>Empty-cache write</strong><small>0–5,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 10.82"><span class="benchmark-label">Shalom: </span>10.82</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 41.70"><span class="benchmark-label">Ferry: </span>41.70</dd>
+      </div>
+      <div>
+        <dt>4,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 33.64"><span class="benchmark-label">Shalom: </span>33.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 553.70"><span class="benchmark-label">Ferry: </span>553.70</dd>
+      </div>
+      <div>
+        <dt>10,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 91.83"><span class="benchmark-label">Shalom: </span>91.83</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 4533.48"><span class="benchmark-label">Ferry: </span>4,533.48</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 15000">
+    <figcaption><strong>Identical-data write</strong><small>0–15,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 9.94"><span class="benchmark-label">Shalom: </span>9.94</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 83.96"><span class="benchmark-label">Ferry: </span>83.96</dd>
+      </div>
+      <div>
+        <dt>4,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 43.26"><span class="benchmark-label">Shalom: </span>43.26</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1355.89"><span class="benchmark-label">Ferry: </span>1,355.89</dd>
+      </div>
+      <div>
+        <dt>10,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 122.64"><span class="benchmark-label">Shalom: </span>122.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 13214.14"><span class="benchmark-label">Ferry: </span>13,214.14</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 100">
+    <figcaption><strong>Populated-cache read</strong><small>0–100 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.04"><span class="benchmark-label">Shalom: </span>8.04</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2.03"><span class="benchmark-label">Ferry: </span>2.03</dd>
+      </div>
+      <div>
+        <dt>4,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 28.66"><span class="benchmark-label">Shalom: </span>28.66</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 10.94"><span class="benchmark-label">Ferry: </span>10.94</dd>
+      </div>
+      <div>
+        <dt>10,000 items</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 85.97"><span class="benchmark-label">Shalom: </span>85.97</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.77"><span class="benchmark-label">Ferry: </span>31.77</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
 
 Shalom wrote faster at every size. At 10,000 items, it took about 92 ms to
 populate an empty cache versus 4.53 s for Ferry. Ferry read faster at every
@@ -116,17 +206,72 @@ write supplies the full payload with a new title on the first item; timing
 ends when the write has completed and every watcher has received that
 title. The changed-write median uses seven samples after three warm-ups.
 
-| Watchers | Metric | Ferry | Shalom |
-| ---: | --- | ---: | ---: |
-| 10 | Subscribe to full cache (ms) | 31.70 | 2.09 |
-| 10 | Changed write to last watcher (ms) | 76.53 | 3.31 |
-| 10 | Process RSS growth (MiB) | 462.9 | 7.8 |
-| 50 | Subscribe to full cache (ms) | 234.70 | 2.72 |
-| 50 | Changed write to last watcher (ms) | 449.49 | 3.33 |
-| 50 | Process RSS growth (MiB) | 1,999.0 | 7.8 |
-| 100 | Subscribe to full cache (ms) | 477.86 | 3.74 |
-| 100 | Changed write to last watcher (ms) | 1,291.49 | 4.39 |
-| 100 | Process RSS growth (MiB) | 3,919.8 | 8.0 |
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 500">
+    <figcaption><strong>Initial subscription</strong><small>0–500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.09"><span class="benchmark-label">Shalom: </span>2.09</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.70"><span class="benchmark-label">Ferry: </span>31.70</dd>
+      </div>
+      <div>
+        <dt>50 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.72"><span class="benchmark-label">Shalom: </span>2.72</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 234.70"><span class="benchmark-label">Ferry: </span>234.70</dd>
+      </div>
+      <div>
+        <dt>100 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.74"><span class="benchmark-label">Shalom: </span>3.74</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 477.86"><span class="benchmark-label">Ferry: </span>477.86</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 1500">
+    <figcaption><strong>Write to last watcher</strong><small>0–1,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.31"><span class="benchmark-label">Shalom: </span>3.31</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 76.53"><span class="benchmark-label">Ferry: </span>76.53</dd>
+      </div>
+      <div>
+        <dt>50 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.33"><span class="benchmark-label">Shalom: </span>3.33</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 449.49"><span class="benchmark-label">Ferry: </span>449.49</dd>
+      </div>
+      <div>
+        <dt>100 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 4.39"><span class="benchmark-label">Shalom: </span>4.39</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1291.49"><span class="benchmark-label">Ferry: </span>1,291.49</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 4000">
+    <figcaption><strong>Process RSS growth</strong><small>0–4,000 MiB</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 462.9"><span class="benchmark-label">Ferry: </span>462.9</dd>
+      </div>
+      <div>
+        <dt>50 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1999.0"><span class="benchmark-label">Ferry: </span>1,999.0</dd>
+      </div>
+      <div>
+        <dt>100 watchers</dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.0"><span class="benchmark-label">Shalom: </span>8.0</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 3919.8"><span class="benchmark-label">Ferry: </span>3,919.8</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
 
 RSS growth is the change in process RSS from before subscribing to after the
 measured writes. Both points include the populated cache. This measurement

@@ -1,0 +1,118 @@
+.benchmark-key,
+.benchmark-charts {
+    --benchmark-current: #fbbf24;
+    --benchmark-baseline: #8ebdf5;
+}
+
+.benchmark-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+    font-size: max(0.7rem, 11px);
+}
+
+.benchmark-key span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.benchmark-key span::before {
+    content: "";
+    width: 0.6em;
+    height: 0.6em;
+    border-radius: 2px;
+    background: var(--benchmark-series);
+}
+
+.benchmark-current {
+    --benchmark-series: var(--benchmark-current);
+}
+
+.benchmark-baseline {
+    --benchmark-series: var(--benchmark-baseline);
+}
+
+.benchmark-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 0.6rem;
+    margin: 0.75rem 0 1.25rem;
+}
+
+.benchmark-charts .benchmark-chart {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--terminal-border);
+    border-radius: 8px;
+    background: var(--terminal-panel);
+}
+
+.benchmark-charts .benchmark-chart figcaption {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 3.6em;
+    max-width: none;
+    margin: 0 0 0.65rem;
+    text-align: left;
+    font-style: normal;
+    font-size: max(0.76rem, 13px);
+    line-height: 1.35;
+}
+
+.benchmark-chart figcaption small,
+.benchmark-chart dt {
+    color: var(--terminal-muted);
+    font-size: max(0.66rem, 11px);
+}
+
+.benchmark-charts .benchmark-chart dl {
+    display: grid;
+    gap: 0.65rem;
+    margin: 0;
+}
+
+.benchmark-charts .benchmark-chart dt {
+    margin: 0 0 0.15rem;
+    font-weight: normal;
+}
+
+.benchmark-charts .benchmark-chart dd {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9ch;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0;
+    text-align: right;
+    font-size: max(0.67rem, 11px);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.55;
+    color: var(--terminal-fg);
+}
+
+.benchmark-chart dd::before {
+    --benchmark-fill: calc(100% * var(--benchmark-value) / var(--benchmark-max));
+    --benchmark-track: color-mix(in srgb, var(--benchmark-series) 16%, transparent);
+    content: "";
+    height: 0.5rem;
+    border-radius: 2px;
+    background: linear-gradient(
+        90deg,
+        var(--benchmark-series) var(--benchmark-fill),
+        var(--benchmark-track) var(--benchmark-fill)
+    );
+}
+
+.benchmark-chart .benchmark-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
