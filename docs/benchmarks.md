@@ -2,10 +2,11 @@
 
 ## Opaque-only callbacks versus #184
 
-After removing the FRB codec cache, this branch uses FFI on native and
-Dart–JS/Wasm interop in browsers. The parent (#184, `83aa632`) uses opaque
-batches on native with `--batch` and the old FRB/serde cache on web. No
-50 ms batching or dataloader was enabled on either revision.
+[#187](https://github.com/nrbnlulu/shalom/pull/187) removed the FRB codec
+cache and uses FFI on native and Dart–JS/Wasm interop in browsers.
+The comparison baseline (#184, `83aa632`) uses opaque batches on native
+with `--batch` and the old FRB/serde cache on web. No 50 ms batching or
+dataloader was enabled on either revision.
 
 | Median write to last of ten watchers | Items | #184 | Opaque-only |
 |---|---:|---:|---:|
@@ -23,7 +24,7 @@ three warm-ups and five measured updates per size, same browser benchmark
 source copied into both checkouts. Values are medians of process medians;
 compare within a platform, not across the two different compilers/harnesses.
 At 10,000 items, native p95 longest timer gap was 107.96 ms on #184 and
-94.76 ms here (median of four run-level p95s). No browser timer probe was
+94.76 ms on #187 (median of four run-level p95s). No browser timer probe was
 included. These are cache-delivery times, not UI frame times or app input latency.
 The T5HOB burst replay has not been run on this revision.
 
@@ -42,8 +43,8 @@ BENCH_ITEMS=10000 BENCH_WATCHERS=10 BENCH_SAMPLES=10 \
 For the browser benchmark, build the matching Wasm module with
 `task build:web OUTPUT=dart/shalom/benchmark/pkg`, then run
 `dart test -p chrome benchmark/browser_delivery.dart` from `dart/shalom`.
-The [raw samples](../benchmarks/codspeed/opaque_only_comparison.jsonl) include
-backend selection, per-update delivery times and native timer gaps.
+The [raw samples](https://github.com/nrbnlulu/shalom/blob/main/benchmarks/codspeed/opaque_only_comparison.jsonl)
+include backend selection, per-update delivery times and native timer gaps.
 
 ## Dart client CI measurements
 
@@ -61,104 +62,99 @@ These two diagnostics come from Dart itself. They are separate from the
 CodSpeed walltime measurement, which includes the pipe round trip. The Rust
 CPU simulation job continues to measure normalization and reads in isolation.
 
-## Ferry comparison
+## Ferry comparison in Flutter
 
-This page compares Shalom's Rust normalized cache with the normalized cache
-of [Ferry](https://github.com/gql-dart/ferry) (`ferry_cache`), the most widely
-used Dart GraphQL client. The harness lives in
-[`benchmarks/ferry_comparison`](https://github.com/nrbnlulu/shalom/tree/main/benchmarks/ferry_comparison).
+The [Flutter harness](https://github.com/nrbnlulu/shalom/tree/main/benchmarks/ferry_comparison)
+compares Shalom's default native opaque cache after
+[#187](https://github.com/nrbnlulu/shalom/pull/187) (`b18aa80`) with
+[Ferry](https://github.com/gql-dart/ferry) (`ferry_cache` 0.10.1) using its
+default in-memory store and normalization policies. Both run the same query
+against the same Dart maps: a list of items with scalars, a string list and a
+nested owner. This measures the cache APIs; it excludes network, JSON
+parsing, generated models, and widget rebuilds. Compare the results within
+this Flutter release run.
 
-!!! note
-    Only the cache is compared: network, parsing of HTTP responses and
-    codegen-generated models are excluded. Numbers come from one machine and
-    one run, so treat them as orders of magnitude, not exact figures.
+### Setup
 
-## Setup
+- Flutter 3.47.9 / Dart 3.13.7 in Linux x64 release mode (AOT), with release
+  Rust 1.90.0 on an Intel Core Ultra 7 255HX, pinned to CPUs 0–7.
+- Four fresh processes per backend for the read/write suite and for each
+  watcher count, alternating backend order. Timings are medians of process
+  medians. [Raw samples](https://github.com/nrbnlulu/shalom/blob/main/benchmarks/ferry_comparison/flutter_linux_release.jsonl)
+  give timings in microseconds and RSS deltas in bytes.
+- For each cache read/write case: 11 measured samples after three warm-ups
+  at 1,000 and 4,000 items; three samples after one warm-up at 10,000 items.
+  Empty writes use a fresh cache per sample. Identical writes reuse the
+  populated cache; reads repeat the same query. Shalom's periodic eviction
+  is deferred throughout the benchmark so the read/write cases can run
+  without subscribers.
 
-- Both clients get the same schema, query and payload (a list of `Item`s with
-  scalars, a string list and a nested `Owner` object).
-- Ferry: `ferry_cache` 0.10.1 with `JsonOperationRequest`, i.e. no generated
-  models. Shalom: the release native runtime through the Dart bridge.
-- Dart AOT build (`dart build cli`), Linux x86_64, Intel Core Ultra 7 255HX.
-- Timings are medians in milliseconds. Sizes up to 4000 items use 11 samples
-  after 3 warm-ups; 10000 items uses 3 samples after 1 warm-up, because Ferry
-  needs tens of seconds per write.
-- On the Shalom side one subscription stays open during the write/read
-  benchmarks, like a mounted `@Query` widget. The runtime garbage-collects
-  data that nothing observes, so a cache with no observer would read back
-  `null` after a short while.
+### Cache writes and reads
 
-## Cache writes and reads
-
-| Scenario | Items | Ferry | Shalom |
+| Scenario (ms) | Items | Ferry | Shalom |
 | --- | ---: | ---: | ---: |
-| Write, empty cache | 1,000 | 131 ms | 48 ms |
-| Write, empty cache | 4,000 | 1,060 ms | 235 ms |
-| Write, empty cache | 10,000 | 8,606 ms | 699 ms |
-| Write, identical data | 1,000 | 266 ms | 25 ms |
-| Write, identical data | 4,000 | 2,571 ms | 149 ms |
-| Write, identical data | 10,000 | 24,841 ms | 482 ms |
-| Read, full cache | 1,000 | 3.6 ms | 12.5 ms |
-| Read, full cache | 4,000 | 16.6 ms | 103 ms |
-| Read, full cache | 10,000 | 73.8 ms | 430 ms |
+| Write, empty cache | 1,000 | 41.70 | 10.82 |
+| Write, empty cache | 4,000 | 553.70 | 33.64 |
+| Write, empty cache | 10,000 | 4,533.48 | 91.83 |
+| Write, identical data | 1,000 | 83.96 | 9.94 |
+| Write, identical data | 4,000 | 1,355.89 | 43.26 |
+| Write, identical data | 10,000 | 13,214.14 | 122.64 |
+| Read, full cache | 1,000 | 2.03 | 8.04 |
+| Read, full cache | 4,000 | 10.94 | 28.66 |
+| Read, full cache | 10,000 | 31.77 | 85.97 |
 
-- **Writes** are 3x to 50x faster in Shalom, and the gap widens with size:
-  Ferry's write time grows faster than linearly in the number of items.
-- **Reads** are faster in Ferry (about 5x). Ferry hands back an
-  already-built Dart map, while Shalom's read serializes the result across
-  the Rust/Dart bridge. The harness measures the raw runtime read, not
-  generated models.
+Shalom wrote faster at every size. At 10,000 items, it took about 92 ms to
+populate an empty cache versus 4.53 s for Ferry. Ferry read faster at every
+size, taking about 32 ms at 10,000 items versus 86 ms for Shalom.
 
-## Watchers
+### Watchers
 
-N watchers of the same 200-item query. "Changed write" is the time from
-writing new data until every watcher has received it.
+All watchers subscribe to the same already-cached 200-item query. Subscribe
+time ends when every watcher has received its initial result. The harness
+then waits 200 ms for Ferry's store listeners to attach. Each measured
+write supplies the full payload with a new title on the first item; timing
+ends when the write has completed and every watcher has received that
+title. The changed-write median uses seven samples after three warm-ups.
 
 | Watchers | Metric | Ferry | Shalom |
 | ---: | --- | ---: | ---: |
-| 10 | Subscribe to full cache | 71 ms | 102 ms |
-| 10 | Changed write | 273 ms | 66 ms |
-| 10 | Memory growth | 195 MiB | ~0 MiB |
-| 50 | Subscribe to full cache | 310 ms | 543 ms |
-| 50 | Changed write | 1,516 ms | 250 ms |
-| 50 | Memory growth | 845 MiB | 3 MiB |
-| 100 | Subscribe to full cache | 517 ms | 1,025 ms |
-| 100 | Changed write | 2,836 ms | 423 ms |
-| 100 | Memory growth | 1,018 MiB | 7.5 MiB |
+| 10 | Subscribe to full cache (ms) | 31.70 | 2.09 |
+| 10 | Changed write to last watcher (ms) | 76.53 | 3.31 |
+| 10 | Process RSS growth (MiB) | 462.9 | 7.8 |
+| 50 | Subscribe to full cache (ms) | 234.70 | 2.72 |
+| 50 | Changed write to last watcher (ms) | 449.49 | 3.33 |
+| 50 | Process RSS growth (MiB) | 1,999.0 | 7.8 |
+| 100 | Subscribe to full cache (ms) | 477.86 | 3.74 |
+| 100 | Changed write to last watcher (ms) | 1,291.49 | 4.39 |
+| 100 | Process RSS growth (MiB) | 3,919.8 | 8.0 |
 
-- Notifying watchers is 4x to 7x faster in Shalom, and memory is far lower:
-  every Ferry watcher keeps its own denormalized copy of the result, while
-  Shalom keeps one normalized copy in Rust.
-- Subscribing is about 1.5-2x slower in Shalom, since each subscription is a
-  round trip over the bridge.
-- Memory is process RSS growth, which includes the Rust heap but is noisy at
-  small sizes (it can read slightly negative).
+RSS growth is the change in process RSS from before subscribing to after the
+measured writes. Both points include the populated cache. This measurement
+includes Flutter, the Dart and Rust heaps, and allocator behavior; it does not
+isolate retained cache size.
 
-## Caveats
+### Reproducing
 
-- Shalom's reads and subscriptions pay a bridge cost that Ferry, being pure
-  Dart, does not. The numbers above show where that matters.
-- Ferry write times may be improved by custom `typePolicies` or
-  `dataIdFromObject`; defaults were used here.
-- Ferry does not emit if a write lands right after a watcher's first event;
-  the harness lets watchers settle for 200 ms before timing writes.
-- This does not cover network, link chains, or widget rebuild cost.
-
-## Reproducing
+From `benchmarks/ferry_comparison`, with the Flutter Linux desktop toolchain
+and a desktop display session:
 
 ```bash
-cargo build --release -p shalom_ffi
-cd benchmarks/ferry_comparison
-dart pub get
-dart build cli -t bin/bench.dart -o /tmp/ferry-vs-shalom
-/tmp/ferry-vs-shalom/bundle/bin/bench \
-    /tmp/ferry-vs-shalom/bundle/lib/libshalom_ffi.so results.json
+runner=$(mktemp -d)
+flutter create --platforms=linux --project-name ferry_comparison --no-pub "$runner"
+cp -R "$runner/linux" .
+flutter pub get --enforce-lockfile
+CARGO_BUILD_JOBS=2 flutter build linux --release --no-pub
+bench=build/linux/x64/release/bundle/ferry_comparison
+
+BENCH_BACKEND=ferry BENCH_SUBS='' "$bench"
+BENCH_BACKEND=shalom BENCH_SUBS='' "$bench"
+BENCH_BACKEND=ferry BENCH_SIZES='' BENCH_SUBS=10 "$bench"
+BENCH_BACKEND=shalom BENCH_SIZES='' BENCH_SUBS=10 "$bench"
 ```
 
-Environment variables: `BENCH_SIZES` (default `1000,4000,10000`),
-`BENCH_SUBS` (default `10,50,100`), and `BENCH_SKIP_SIZES=1` to run only the
-watcher scenarios. Ferry's memory use grows quickly with watchers, so keep
-`BENCH_SUBS` modest.
-
-Shalom's own regression benchmarks run in CI with CodSpeed
-(`rust/shalom_runtime/benches`).
+The native asset hook builds and bundles Shalom. Each process prints one
+JSON record. `BENCH_SIZES` defaults to `1000,4000,10000` and `BENCH_SUBS` to
+`10,50,100`; an empty value skips that suite. To reproduce the aggregation,
+repeat each pair four times with alternating backend order, running each
+watcher count in its own pair. Use `taskset -c 0-7` before the executable to
+match the reported CPU affinity.
