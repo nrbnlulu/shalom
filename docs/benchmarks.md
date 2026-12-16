@@ -9,7 +9,8 @@ with `--batch` and the old FRB/serde cache on web. No 50 ms batching or
 dataloader was enabled on either revision.
 
 Median time from a changed write to the last of ten watchers. Each chart
-starts at zero and uses its own linear scale.
+starts at zero and uses its own linear scale. Percentages show the change
+from #184 to #187, calculated before rounding the displayed times.
 
 <div class="benchmark-key">
   <span class="benchmark-current">#187 · Opaque-only</span>
@@ -20,12 +21,12 @@ starts at zero and uses its own linear scale.
     <figcaption><strong>Native AOT</strong><small>0–200 ms</small></figcaption>
     <dl>
       <div>
-        <dt>1,000 items</dt>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+3.2%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 11.51"><span class="benchmark-label">#187: </span>11.51</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 11.15"><span class="benchmark-label">#184: </span>11.15</dd>
       </div>
       <div>
-        <dt>10,000 items</dt>
+        <dt>10,000 items <span class="benchmark-change">−9.6%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 173.96"><span class="benchmark-label">#187: </span>173.96</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 192.47"><span class="benchmark-label">#184: </span>192.47</dd>
       </div>
@@ -35,12 +36,12 @@ starts at zero and uses its own linear scale.
     <figcaption><strong>Chromium</strong><small>dart2js + Rust Wasm · 0–2,500 ms</small></figcaption>
     <dl>
       <div>
-        <dt>1,000 items</dt>
+        <dt>1,000 items <span class="benchmark-change">−68.4%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 50.00"><span class="benchmark-label">#187: </span>50.00</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 158.40"><span class="benchmark-label">#184: </span>158.40</dd>
       </div>
       <div>
-        <dt>10,000 items</dt>
+        <dt>10,000 items <span class="benchmark-change">−75.8%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 491.55"><span class="benchmark-label">#187: </span>491.55</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 2030.45"><span class="benchmark-label">#184: </span>2,030.45</dd>
       </div>
@@ -124,7 +125,9 @@ this Flutter release run.
 
 ### Cache writes and reads
 
-Shorter bars mean less time. Each chart has its own scale.
+Shorter bars mean less time. Each chart has its own scale. Percentages show
+how much lower (−) or higher (+) Shalom's result was relative to Ferry,
+calculated before rounding the displayed values.
 
 <div class="benchmark-key">
   <span class="benchmark-current">Shalom</span>
@@ -135,17 +138,17 @@ Shorter bars mean less time. Each chart has its own scale.
     <figcaption><strong>Empty-cache write</strong><small>0–5,000 ms</small></figcaption>
     <dl>
       <div>
-        <dt>1,000 items</dt>
+        <dt>1,000 items <span class="benchmark-change">−74.1%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 10.82"><span class="benchmark-label">Shalom: </span>10.82</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 41.70"><span class="benchmark-label">Ferry: </span>41.70</dd>
       </div>
       <div>
-        <dt>4,000 items</dt>
+        <dt>4,000 items <span class="benchmark-change">−93.9%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 33.64"><span class="benchmark-label">Shalom: </span>33.64</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 553.70"><span class="benchmark-label">Ferry: </span>553.70</dd>
       </div>
       <div>
-        <dt>10,000 items</dt>
+        <dt>10,000 items <span class="benchmark-change">−98.0%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 91.83"><span class="benchmark-label">Shalom: </span>91.83</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 4533.48"><span class="benchmark-label">Ferry: </span>4,533.48</dd>
       </div>
@@ -155,17 +158,17 @@ Shorter bars mean less time. Each chart has its own scale.
     <figcaption><strong>Identical-data write</strong><small>0–15,000 ms</small></figcaption>
     <dl>
       <div>
-        <dt>1,000 items</dt>
+        <dt>1,000 items <span class="benchmark-change">−88.2%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 9.94"><span class="benchmark-label">Shalom: </span>9.94</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 83.96"><span class="benchmark-label">Ferry: </span>83.96</dd>
       </div>
       <div>
-        <dt>4,000 items</dt>
+        <dt>4,000 items <span class="benchmark-change">−96.8%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 43.26"><span class="benchmark-label">Shalom: </span>43.26</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 1355.89"><span class="benchmark-label">Ferry: </span>1,355.89</dd>
       </div>
       <div>
-        <dt>10,000 items</dt>
+        <dt>10,000 items <span class="benchmark-change">−99.1%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 122.64"><span class="benchmark-label">Shalom: </span>122.64</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 13214.14"><span class="benchmark-label">Ferry: </span>13,214.14</dd>
       </div>
@@ -175,17 +178,17 @@ Shorter bars mean less time. Each chart has its own scale.
     <figcaption><strong>Populated-cache read</strong><small>0–100 ms</small></figcaption>
     <dl>
       <div>
-        <dt>1,000 items</dt>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+296.8%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 8.04"><span class="benchmark-label">Shalom: </span>8.04</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 2.03"><span class="benchmark-label">Ferry: </span>2.03</dd>
       </div>
       <div>
-        <dt>4,000 items</dt>
+        <dt>4,000 items <span class="benchmark-change benchmark-change--higher">+161.9%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 28.66"><span class="benchmark-label">Shalom: </span>28.66</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 10.94"><span class="benchmark-label">Ferry: </span>10.94</dd>
       </div>
       <div>
-        <dt>10,000 items</dt>
+        <dt>10,000 items <span class="benchmark-change benchmark-change--higher">+170.6%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 85.97"><span class="benchmark-label">Shalom: </span>85.97</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 31.77"><span class="benchmark-label">Ferry: </span>31.77</dd>
       </div>
@@ -215,17 +218,17 @@ title. The changed-write median uses seven samples after three warm-ups.
     <figcaption><strong>Initial subscription</strong><small>0–500 ms</small></figcaption>
     <dl>
       <div>
-        <dt>10 watchers</dt>
+        <dt>10 watchers <span class="benchmark-change">−93.4%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 2.09"><span class="benchmark-label">Shalom: </span>2.09</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 31.70"><span class="benchmark-label">Ferry: </span>31.70</dd>
       </div>
       <div>
-        <dt>50 watchers</dt>
+        <dt>50 watchers <span class="benchmark-change">−98.8%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 2.72"><span class="benchmark-label">Shalom: </span>2.72</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 234.70"><span class="benchmark-label">Ferry: </span>234.70</dd>
       </div>
       <div>
-        <dt>100 watchers</dt>
+        <dt>100 watchers <span class="benchmark-change">−99.2%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 3.74"><span class="benchmark-label">Shalom: </span>3.74</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 477.86"><span class="benchmark-label">Ferry: </span>477.86</dd>
       </div>
@@ -235,17 +238,17 @@ title. The changed-write median uses seven samples after three warm-ups.
     <figcaption><strong>Write to last watcher</strong><small>0–1,500 ms</small></figcaption>
     <dl>
       <div>
-        <dt>10 watchers</dt>
+        <dt>10 watchers <span class="benchmark-change">−95.7%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 3.31"><span class="benchmark-label">Shalom: </span>3.31</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 76.53"><span class="benchmark-label">Ferry: </span>76.53</dd>
       </div>
       <div>
-        <dt>50 watchers</dt>
+        <dt>50 watchers <span class="benchmark-change">−99.3%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 3.33"><span class="benchmark-label">Shalom: </span>3.33</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 449.49"><span class="benchmark-label">Ferry: </span>449.49</dd>
       </div>
       <div>
-        <dt>100 watchers</dt>
+        <dt>100 watchers <span class="benchmark-change">−99.7%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 4.39"><span class="benchmark-label">Shalom: </span>4.39</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 1291.49"><span class="benchmark-label">Ferry: </span>1,291.49</dd>
       </div>
@@ -255,17 +258,17 @@ title. The changed-write median uses seven samples after three warm-ups.
     <figcaption><strong>Process RSS growth</strong><small>0–4,000 MiB</small></figcaption>
     <dl>
       <div>
-        <dt>10 watchers</dt>
+        <dt>10 watchers <span class="benchmark-change">−98.3%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 462.9"><span class="benchmark-label">Ferry: </span>462.9</dd>
       </div>
       <div>
-        <dt>50 watchers</dt>
+        <dt>50 watchers <span class="benchmark-change">−99.6%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 1999.0"><span class="benchmark-label">Ferry: </span>1,999.0</dd>
       </div>
       <div>
-        <dt>100 watchers</dt>
+        <dt>100 watchers <span class="benchmark-change">−99.8%</span></dt>
         <dd class="benchmark-current" style="--benchmark-value: 8.0"><span class="benchmark-label">Shalom: </span>8.0</dd>
         <dd class="benchmark-baseline" style="--benchmark-value: 3919.8"><span class="benchmark-label">Ferry: </span>3,919.8</dd>
       </div>

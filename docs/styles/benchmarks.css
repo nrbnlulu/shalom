@@ -77,8 +77,27 @@
 }
 
 .benchmark-charts .benchmark-chart dt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.15rem 0.3rem;
     margin: 0 0 0.15rem;
     font-weight: normal;
+}
+
+.benchmark-chart .benchmark-change {
+    margin-inline-start: auto;
+    padding: 0 0.3rem;
+    border-radius: 4px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    color: #a9d8b7;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.benchmark-chart .benchmark-change--higher {
+    color: #f3b9ab;
 }
 
 .benchmark-charts .benchmark-chart dd {
