@@ -254,6 +254,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   /// append its reference if absent, in a single cache commit. For example,
   /// `path: ['sites', 'alerts'], parentId: 'A'` targets `Site:A.alerts`.
   /// Supply [parentId] for nested lists and omit it for query-root lists.
+  /// Use the response alias in [path] when a field is aliased.
   /// [variables] resolve arguments on the selected list and its items. The
   /// item must be a full response for the selected concrete type with an `id`.
   ///
@@ -280,7 +281,17 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       variables: vars,
     );
     final present = apply();
-    if (present && keep) _journal.add(_OwnerWrite(null, apply));
+    if (present && keep) {
+      _journal.add(
+        _OwnerWrite(null, () {
+          if (!apply()) {
+            throw StateError(
+              'Cannot replay list upsert: target no longer exists',
+            );
+          }
+        }),
+      );
+    }
     return present;
   }
 

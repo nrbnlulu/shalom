@@ -27,6 +27,17 @@ class _ControlledLink extends GraphQLLink {
   }
 }
 
+class _OpenAlerts implements MutationInterface {
+  @override
+  String operation$Name() => 'OpenAlerts';
+  @override
+  JsonObject toJson() => {
+    'open': {'id': 'A', 'alerts': []},
+  };
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
+}
+
 void opaqueObserverCases() {
   ShalomRuntimeClient create(GraphQLLink link, {String schema = _schemaSdl}) {
     final c = ShalomRuntimeClient.create(
@@ -86,98 +97,87 @@ void opaqueObserverCases() {
     },
   );
 
-  test('a list delta publishes only committed changes to scoped and shared watchers', () async {
-    final client = create(
-      _NeverLink(),
-      schema: '''
-      type Query { site(id: ID!): Site, sites: [Site!]! }
-      type Site { id: ID!, alerts(kind: String!): [Alert!] }
+  test(
+    'rollback restores the journal when a committed delta loses its target',
+    () async {
+      final client = create(
+        _NeverLink(),
+        schema: '''
+      type Query { site: Site }
+      type Mutation { open: Site }
+      type Site { id: ID!, alerts: [Alert!] }
       type Alert { id: ID!, title: String! }
     ''',
-    );
-    client.registerOperation(
-      document: r'''
-      query SiteLists($kind: String!) { sites { id alerts(kind: $kind) { id title } } }
+      );
+      client.registerOperation(
+        document: r'''
+      mutation OpenAlerts { open { id alerts { id title } } }
     ''',
-    );
-    client.registerOperation(
-      document: r'''
-      query Alerts($site: ID!, $kind: String!) {
-        site(id: $site) { id alerts(kind: $kind) { id title } }
-      }
+      );
+      client.registerOperation(
+        document: r'''
+      query Alerts { site { id alerts { id title } } }
     ''',
-    );
-    const a = {'site': 'A', 'kind': 'open'};
-    const b = {'site': 'B', 'kind': 'open'};
-    const closed = {'site': 'A', 'kind': 'closed'};
-    const first = {'id': '1', 'title': 'First'};
-    const second = {'id': '2', 'title': 'Second'};
-    const updated = {'id': '1', 'title': 'Updated'};
-    bool apply(JsonObject item, {JsonObject variables = a}) =>
-        client.upsertJsonListItem(
-          name: 'SiteLists',
-          path: ['sites', 'alerts'],
-          parentId: variables['site'],
-          variables: variables,
-          item: item,
-        );
-    expect(apply(first), isFalse);
-    for (final (vars, rows) in [
-      (a, [first]),
-      (b, [first]),
-      (closed, <JsonObject>[]),
-    ]) {
+      );
       await client.writeJsonOperation(
         name: 'Alerts',
-        variables: vars,
         data: {
-          'site': {'id': vars['site'], 'alerts': rows},
+          'site': {'id': 'A', 'alerts': null},
         },
       );
-    }
-    Future<List<List<dynamic>>> watch(JsonObject vars) async {
-      final snapshots = <List<dynamic>>[];
-      final ready = Completer<void>();
-      final sub = client
-          .request<_TestData>(
-            name: 'Alerts',
-            jsonVariables: vars,
-            executionPolicy: .cacheFirst,
-            decoder: _tdJson,
-            jsonDecoder: _TestData.new,
-          )
-          .listen((event) {
-            if (event is GraphQLData<_TestData>) {
-              snapshots.add(event.data['site']['alerts'] as List);
-              if (!ready.isCompleted) ready.complete();
-            }
-          });
-      addTearDown(sub.cancel);
-      await ready.future.timeout(const Duration(seconds: 3));
-      return snapshots;
-    }
+      final mutation = _OpenAlerts();
+      final id = await client.writeOptimistic(
+        name: mutation.operation$Name(),
+        data: mutation,
+      );
+      final events = StreamIterator(
+        client.request<_TestData>(
+          name: 'Alerts',
+          executionPolicy: .cacheFirst,
+          decoder: _tdJson,
+          jsonDecoder: _TestData.new,
+        ),
+      );
+      addTearDown(events.cancel);
+      Future<List> nextList() async {
+        expect(
+          await events.moveNext().timeout(const Duration(seconds: 3)),
+          isTrue,
+        );
+        return (events.current as GraphQLData<_TestData>).data['site']['alerts']
+            as List;
+      }
 
-    final target = await watch(a);
-    final shared = await watch(b);
-    final unrelated = await watch(closed);
-    expect(apply(second, variables: {'site': 'A', 'kind': 'absent'}), isFalse);
-    expect(apply(second), isTrue);
-    expect(apply(second), isTrue);
-    expect(apply(updated), isTrue);
-    expect(() => apply({'title': 'Missing ID'}), throwsFormatException);
-    await Future<void>.delayed(Duration.zero);
-    expect(target, [
-      [first],
-      [first, second],
-      [updated, second],
-    ]);
-    expect(shared, [
-      [first],
-      [updated],
-    ]);
-    expect(unrelated, [[]]);
-    expect(() => target.first.clear(), throwsUnsupportedError);
-  });
+      final before = await nextList();
+      final item = {'id': '1', 'title': 'Accepted'};
+      expect(
+        client.upsertJsonListItem(
+          name: 'Alerts',
+          path: ['site', 'alerts'],
+          parentId: 'A',
+          item: item,
+        ),
+        isTrue,
+      );
+      item['title'] = 'Changed by caller';
+      expect(await nextList(), [
+        {'id': '1', 'title': 'Accepted'},
+      ]);
+      expect(before, isEmpty);
+      expect(() => before.clear(), throwsUnsupportedError);
+      // Both attempts must fail: the first must restore the cache *and* retain
+      // the journal, including the bridge-owned copy of the accepted payload.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(client.rollbackOptimistic(id), throwsStateError);
+        expect(
+          (await client.readJsonOperation(name: 'Alerts'))!['site']['alerts'],
+          [
+            {'id': '1', 'title': 'Accepted'},
+          ],
+        );
+      }
+    },
+  );
 
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());

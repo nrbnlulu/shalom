@@ -155,7 +155,7 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
 ) {
     match selection {
         apollo_executable::Selection::Field(field) => {
-            let f_name = field.name.clone().to_string();
+            let f_name = field.response_key().to_string();
             let f_type = field.ty();
             let description = field
                 .definition
@@ -165,7 +165,8 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
             let field_path = full_path_name(&f_name, path);
             let args = parse_field_arguments(ctx, field);
             let selection_common = FieldSelectionCommon {
-                name: f_name.clone(),
+                name: f_name,
+                schema_name: field.alias.as_ref().map(|_| field.name.to_string()),
                 description,
             };
 
@@ -438,6 +439,7 @@ where
                 | SelectionKind::Interface(_) => {
                     let selection_common = FieldSelectionCommon {
                         name: path.clone(),
+                        schema_name: None,
                         description: None,
                     };
                     let inner_selection =
@@ -523,7 +525,7 @@ pub(crate) fn inject_typename_in_selection_set(
         // Check if __typename is already selected
         let has_typename = selection_set.selections.iter().any(|sel| {
             if let apollo_executable::Selection::Field(field) = sel {
-                field.name.as_str() == "__typename"
+                field.response_key().as_str() == "__typename"
             } else {
                 false
             }
@@ -593,7 +595,7 @@ pub(crate) fn inject_id_in_selection_set(
         // Check if id is already selected
         let has_id_selection = selection_set.selections.iter().any(|sel| {
             if let apollo_executable::Selection::Field(field) = sel {
-                field.name.as_str() == "id"
+                field.response_key().as_str() == "id"
             } else {
                 false
             }

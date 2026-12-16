@@ -228,7 +228,7 @@ impl CacheRegistry {
             Some((typename, id)) => format!("{typename}:{id}"),
             None => crate::normalization::operation_root(&op).to_owned(),
         };
-        let key = field_cache_key(field, &selected.arguments, variables);
+        let key = field_cache_key(selected.schema_field_name(), &selected.arguments, variables);
         crate::normalization::Normalizer::upsert_list_item(
             ctx,
             cache,
@@ -281,7 +281,7 @@ impl CacheRegistry {
         let mut changed = HashSet::new();
         if let Some(record) = cache.get_mut(root) {
             for selection in resolve_object_selections(op.get_root(), &self.global_ctx()) {
-                let name = selection.self_selection_name();
+                let name = selection.schema_field_name();
                 if name != "__typename" {
                     let key = field_cache_key(name, &selection.arguments, variables);
                     if record.remove(&key).is_some() {

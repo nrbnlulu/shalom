@@ -3255,12 +3255,106 @@ fn list_delta_preserves_duplicates_and_rolls_back_nested_writes() {
 }
 
 #[test]
-fn list_delta_invalidates_a_polymorphic_read_of_the_same_entity() {
+fn list_delta_targets_the_response_alias_and_only_invalidates_affected_reads() {
     let registry = shalom_runtime::CacheRegistry::from_schema(
-        "interface Node { id: ID! } type Alert implements Node { id: ID!, title: String } type Query { latest: Node alerts: [Alert] }",
+        "type Query { site: Site } type Site { id: ID!, alerts(kind: String!): [Alert!] } type Alert { id: ID!, title: String! }"
     ).unwrap();
     registry
-        .register_operation("query Latest { latest { __typename ... on Alert { id title } } }")
+        .register_operation(
+            r#"query Lists($kind: String!) { site {
+        id open: alerts(kind: $kind) { id title } closed: alerts(kind: "closed") { id title }
+    } }"#,
+        )
+        .unwrap();
+    registry
+        .register_operation(
+            "query Watch($kind: String!) { site { id alerts(kind: $kind) { id title } } }",
+        )
+        .unwrap();
+    let mut cache = shalom_runtime::cache::NormalizedCache::new();
+    let plans = Default::default();
+    let open = json!({"kind":"open"});
+    let closed = json!({"kind":"closed"});
+    let first = json!({"id":"1","title":"First"});
+    let second = json!({"id":"2","title":"Second"});
+    let updated = json!({"id":"1","title":"Updated"});
+    let delta = |cache: &mut _, field: &str, item: &Value| {
+        registry.upsert_list_item(
+            cache,
+            "Lists",
+            &["site".into(), field.into()],
+            Some("A"),
+            open.as_object(),
+            item,
+            &plans,
+        )
+    };
+    let read = |cache: &_, vars: &Value| {
+        registry
+            .read_operation_from_cache(
+                cache,
+                "Watch",
+                None,
+                vars.as_object(),
+                shalom_runtime::json_value::SerdeOutput,
+                &plans,
+            )
+            .unwrap()
+    };
+    assert_eq!(delta(&mut cache, "open", &first).unwrap(), None);
+    registry
+        .write_operation_to_cache(
+            &mut cache,
+            "Lists",
+            None,
+            open.as_object(),
+            &json!({"site":{"id":"A","open":[first],"closed":[first]}}),
+            &plans,
+        )
+        .unwrap();
+    let before = read(&cache, &open);
+    let other = read(&cache, &closed);
+    assert!(delta(&mut cache, "alerts", &second).is_err());
+    let inserted = delta(&mut cache, "open", &second).unwrap().unwrap();
+    assert!(!inserted.is_disjoint(&before.used_refs));
+    assert!(inserted.is_disjoint(&other.used_refs));
+    assert!(
+        delta(&mut cache, "open", &second)
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
+    let changed = delta(&mut cache, "closed", &updated).unwrap().unwrap();
+    assert!(!changed.is_disjoint(&before.used_refs));
+    assert!(!changed.is_disjoint(&other.used_refs));
+    assert_eq!(before.data["site"]["alerts"], json!([first]));
+    assert_eq!(
+        read(&cache, &open).data["site"]["alerts"],
+        json!([updated, second])
+    );
+    assert_eq!(
+        read(&cache, &closed).data["site"]["alerts"],
+        json!([updated])
+    );
+}
+
+#[test]
+fn list_delta_invalidates_a_polymorphic_read_of_the_same_entity() {
+    let registry = shalom_runtime::CacheRegistry::from_schema(
+        "interface Node { id: ID! } type Alert implements Node { id: ID!, title: String, child: Node } type Query { latest: Node alerts: [Alert] }",
+    ).unwrap();
+    registry
+        .register_operation("query Latest { latest { __typename id } }")
+        .unwrap();
+    registry
+        .register_operation(
+            "query Tree { latest { ... on Alert { child { ... on Alert { title } } } } }",
+        )
+        .unwrap();
+    registry
+        .register_operation(
+            "query Seed { alerts { id child { __typename ... on Alert { id title } } } }",
+        )
         .unwrap();
     registry
         .register_operation("query Alerts { alerts { id title } }")
@@ -3274,17 +3368,17 @@ fn list_delta_invalidates_a_polymorphic_read_of_the_same_entity() {
     registry
         .write_operation_to_cache(
             &mut cache,
-            "Alerts",
+            "Seed",
             None,
             None,
-            &json!({"alerts":[]}),
+            &json!({"alerts":[{"id":"1","child":{"__typename":"Alert","id":"2","title":"old"}}]}),
             &plans,
         )
         .unwrap();
     let watched = registry
         .read_operation_from_cache(
             &cache,
-            "Latest",
+            "Tree",
             None,
             None,
             shalom_runtime::json_value::SerdeOutput,
@@ -3298,11 +3392,14 @@ fn list_delta_invalidates_a_polymorphic_read_of_the_same_entity() {
             &["alerts".into()],
             None,
             None,
-            &json!({"id":"1","title":"new"}),
+            &json!({"id":"2","title":"new"}),
             &plans,
         )
         .unwrap()
         .unwrap();
+    assert!(watched.used_refs.contains("ROOT_QUERY.latest.child.title"));
+    assert!(watched.used_refs.contains("Alert:1.child.title"));
+    assert!(watched.used_refs.contains("Alert:2.title"));
     assert!(!changed.is_disjoint(&watched.used_refs));
 }
 

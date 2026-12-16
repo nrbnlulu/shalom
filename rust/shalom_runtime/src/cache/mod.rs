@@ -175,26 +175,35 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
         if self.ref_index.is_empty() {
             return;
         }
-        let aliases: Vec<_> = keys
-            .iter()
-            .filter_map(|key| {
-                for end in
-                    std::iter::once(key.len()).chain(key.rmatch_indices(['.', '[']).map(|(i, _)| i))
-                {
-                    let Some(locator) = self.ref_locator(&key[..end]) else {
-                        continue;
-                    };
-                    let base = match self.resolve_locator_ref(locator)? {
-                        CacheValue::Ref(entity) => entity.clone(),
-                        CacheValue::Object(_) => locator.to_path_key(),
-                        _ => continue,
-                    };
-                    return (base != key[..end]).then(|| format!("{base}{}", &key[end..]));
-                }
-                None
-            })
-            .collect();
+        let mut aliases = HashSet::new();
+        for key in keys.iter() {
+            let mut next = self.dependency_alias(key, 0);
+            while let Some((alias, base_len)) = next {
+                // Only search the remaining field/index suffix. Each step
+                // consumes a segment, even when a reference points to itself.
+                next = self.dependency_alias(&alias, base_len);
+                aliases.insert(alias);
+            }
+        }
         keys.extend(aliases);
+    }
+
+    fn dependency_alias(&self, key: &str, base_len: usize) -> Option<(String, usize)> {
+        let ends = std::iter::once(key.len()).chain(key.rmatch_indices(['.', '[']).map(|(i, _)| i));
+        for end in ends.take_while(|end| *end > base_len) {
+            let Some(locator) = self.ref_locator(&key[..end]) else {
+                continue;
+            };
+            let base = match self.resolve_locator_ref(locator) {
+                Some(CacheValue::Ref(entity)) => entity.clone(),
+                Some(CacheValue::Object(_)) => locator.to_path_key(),
+                _ => continue,
+            };
+            if base != key[..end] {
+                return Some((format!("{base}{}", &key[end..]), base.len()));
+            }
+        }
+        None
     }
 
     pub fn resolve_locator(&self, locator: &CacheLocator) -> Option<CacheValue<S>> {

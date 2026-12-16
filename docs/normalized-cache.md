@@ -67,7 +67,9 @@ final present = client.upsertJsonListItem(
 );
 ```
 
-The path selects the item shape and list arguments from the query; the parent
+Use response names (including aliases) in the path. For example, with
+`open: alerts(kind: "open")` and `closed: alerts(kind: "closed")`, use `open`
+or `closed` to select the intended list. The parent
 ID identifies `Site:A` directly, regardless of which query populated it. For
 a query-root list, use a one-field path and omit `parentId`. Use concrete
 object types along the path and supply the full selected item, including `id`.
@@ -80,6 +82,8 @@ Only the selected argument variant gets the new reference; other lists already
 referencing the entity see its updated fields. Watchers receive the committed
 snapshot and previously delivered snapshots keep their old values. A missing
 parent or absent/null list returns `false` without creating either record.
+If rolling back an optimistic write would remove a list needed by an already
+accepted delta, rollback throws `StateError` and preserves the cache and journal.
 
 ## Updating lists after mutations
 
