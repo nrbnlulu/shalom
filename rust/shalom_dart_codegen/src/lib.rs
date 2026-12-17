@@ -821,6 +821,56 @@ fn selection_observe_fragment_name(
     observe_frag_for_kind(&selection.kind, ctx)
 }
 
+// Keyed by generated owner type and response field name. Keep the actual
+// GraphQL segments: underscores in aliases make a generated class name
+// unsuitable for reconstructing a cache path.
+type UpdateableLists = HashMap<String, HashMap<String, Vec<String>>>;
+
+fn collect_updateable_lists(
+    op: &OperationContext,
+    ctx: &SharedShalomGlobalContext,
+    owner: &ObjectLikeCommon,
+    path: &mut Vec<String>,
+    lists: &mut UpdateableLists,
+) {
+    let fields = owner.get_all_selections_that_apply_on_this_type_only(ctx);
+    let can_address = path.is_empty()
+        || fields
+            .iter()
+            .any(|f| f.self_selection_name() == "id" && f.schema_field_name() == "id");
+    let mut targets = HashMap::new();
+    let mut needs_context = path.is_empty();
+    for field in fields {
+        let name = field.self_selection_name();
+        path.push(name.clone());
+        let mut kind = &field.kind;
+        if let SelectionKind::List(list) = kind
+            && let SelectionKind::Object(item) = &list.of_kind
+            && can_address
+            && item
+                .common
+                .get_selection("id")
+                .is_some_and(|id| id.schema_field_name() == "id")
+        {
+            targets.insert(name.clone(), path.clone());
+        }
+        while let SelectionKind::List(list) = kind {
+            kind = &list.of_kind;
+        }
+        if let SelectionKind::Object(child) = kind
+            && op.typedefs.objects.contains_key(&child.common.path_name)
+            && !(op.is_observe() && observe_frag_for_kind(kind, ctx).is_some())
+        {
+            collect_updateable_lists(op, ctx, &child.common, path, lists);
+            needs_context |= lists.contains_key(&child.common.path_name);
+        }
+        path.pop();
+    }
+    if needs_context || !targets.is_empty() {
+        lists.insert(owner.path_name.clone(), targets);
+    }
+}
+
 impl OperationEnv<'_> {
     fn new(
         ctx: &SharedShalomGlobalContext,
@@ -830,6 +880,11 @@ impl OperationEnv<'_> {
         let mut env = Environment::new();
         register_default_template_fns(&mut env, ctx)?;
         register_executable_fns(&mut env, ctx, op_ctx.clone(), gen_dir.to_string())?;
+        if op_ctx.updateable {
+            let mut lists = UpdateableLists::new();
+            collect_updateable_lists(&op_ctx, ctx, op_ctx.get_root(), &mut Vec::new(), &mut lists);
+            env.add_global("updateable_lists", minijinja::Value::from_serialize(lists));
+        }
 
         // Add function to check if a selection is defined in a fragment (not in the operation itself)
         let op_ctx_clone2 = op_ctx.clone();

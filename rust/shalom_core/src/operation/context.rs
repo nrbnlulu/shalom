@@ -174,6 +174,7 @@ pub struct OperationContext {
     root_type: Option<ObjectLikeCommon>,
     op_ty: OperationType,
     observe: bool,
+    pub updateable: bool,
 }
 
 unsafe impl Send for OperationContext {}
@@ -200,6 +201,7 @@ impl OperationContext {
             root_type: None,
             op_ty,
             observe,
+            updateable: false,
         }
     }
     pub fn get_operation_name(&self) -> &str {

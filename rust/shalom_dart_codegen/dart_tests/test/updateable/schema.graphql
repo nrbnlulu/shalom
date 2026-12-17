@@ -1,0 +1,3 @@
+type Query { sites: [Site!]!, tags: [String!]! }
+type Site { id: ID, alerts(kind: String!): [Alert] }
+type Alert { id: ID!, title: String! }

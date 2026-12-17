@@ -250,7 +250,8 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? variables,
   }) => _writeAsync(name, data, variables);
 
-  /// Normalize [item] using the list's item selection in query [name], and
+  /// Use [target] from an `@updateable` query or supply [name] and [path].
+  /// Normalize [item] using the list's item selection in the query, and
   /// append its reference if absent, in a single cache commit. For example,
   /// `path: ['sites', 'alerts'], parentId: 'A'` targets `Site:A.alerts`.
   /// Supply [parentId] for nested lists and omit it for query-root lists.
@@ -262,19 +263,41 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   /// identical data does not emit another snapshot. Returns false if the
   /// parent or list is missing or null, without writing the item.
   bool upsertJsonListItem({
-    required String name,
-    required List<String> path,
+    ShalomListRef<Object?>? target,
+    String? name,
+    List<String>? path,
     String? parentId,
     required JsonObject item,
     JsonObject? variables,
   }) {
     _live();
+    if (target != null) {
+      if (name != null ||
+          path != null ||
+          parentId != null ||
+          variables != null) {
+        throw ArgumentError(
+          'Provide a target or an explicit list address, not both',
+        );
+      }
+      // An object with a nullable ID can be returned as an embedded record.
+      // It has no entity key to write to, even though its list is readable.
+      if (target.path.length > 1 && target.parentId == null) return false;
+      name = target.operation.operationName;
+      path = target.path;
+      parentId = target.parentId;
+      variables = _vars(target.operation.variables);
+    }
+    if (name == null || path == null) {
+      throw ArgumentError('Provide a target or both name and path');
+    }
+    final operationName = name;
     final keep = _journal.isNotEmpty;
     final fields = keep ? List<String>.of(path) : path;
     final payload = keep ? _copy(item) : item;
     final vars = keep && variables != null ? _copy(variables) : variables;
     bool apply() => _cache.upsertListItem(
-      name,
+      operationName,
       fields,
       payload,
       parentId: parentId,

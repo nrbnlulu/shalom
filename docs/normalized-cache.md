@@ -52,7 +52,32 @@ mutation elsewhere in the app.
 ## Appending a subscription item to a cached list
 
 If a subscription delivers one alert, `upsertJsonListItem` updates its shared
-entity record and appends its reference if absent, in a single commit:
+entity record and appends its reference if absent, in a single commit. For a
+generated query, mark the operation `@updateable`:
+
+```graphql
+query Sites($kind: String!) @updateable {
+  sites { id alerts(kind: $kind) { id title } }
+}
+```
+
+```dart
+final alerts = site.alerts;
+if (alerts != null) {
+  client.upsertJsonListItem(target: alerts, item: {'id': '1001', 'title': 'Door open'});
+}
+```
+
+A `ShalomListRef<T>` is a read-only list snapshot. Its address includes the
+operation variables, field path and, for nested lists, the parent entity ID.
+An empty list can receive its first item. The write targets the current cache,
+so even an older snapshot can be used without overwriting intervening changes.
+`CacheProxy` accepts the same `target` inside mutation update callbacks.
+The directive is query-only and is removed from the request sent to the server.
+It wraps concrete identified object lists on generated query models, not
+scalar lists, polymorphic lists, or fields on independent fragment models.
+
+Without codegen, supply the address explicitly:
 
 ```dart
 // Registered query: query Sites($kind: String!) {

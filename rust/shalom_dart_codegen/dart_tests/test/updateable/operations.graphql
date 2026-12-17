@@ -1,0 +1,9 @@
+query Sites($kind: String!) @updateable @observe {
+  sites { id open_alerts: alerts(kind: $kind) { id title } }
+  tags
+}
+
+query SiteList @updateable { sites { id } }
+
+fragment AlertCard on Alert @observe { id title }
+query SiteCards @observe @updateable { sites { id alerts(kind: "open") { ...AlertCard } } }

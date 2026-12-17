@@ -708,11 +708,18 @@ fn parse_operation(
 ) -> anyhow::Result<SharedOpCtx> {
     let schema = &global_ctx.schema_ctx.schema;
     let observe = has_observe_directive(&op.directives);
+    let updateable = op
+        .directives
+        .iter()
+        .any(|d| d.name.as_str() == "updateable");
     {
         let op_mut = op.make_mut();
         inject_typename_in_selection_set(schema, &mut op_mut.selection_set, global_ctx);
         inject_id_in_selection_set(schema, &mut op_mut.selection_set, global_ctx);
-        op_mut.directives.0.retain(|d| d.name.as_str() != "observe");
+        op_mut
+            .directives
+            .0
+            .retain(|d| !matches!(d.name.as_str(), "observe" | "updateable"));
     }
     let op_type = parse_operation_type(op.operation_type);
 
@@ -740,6 +747,7 @@ fn parse_operation(
         op_type,
         observe,
     );
+    ctx.updateable = updateable;
     for variable in op.variables.iter() {
         let name = variable.name.to_string();
         let raw_type = (*variable.ty).clone();
