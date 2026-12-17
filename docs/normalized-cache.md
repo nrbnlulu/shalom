@@ -51,20 +51,20 @@ mutation elsewhere in the app.
 
 ## Appending a subscription item to a cached list
 
-If a subscription delivers one alert, `upsertJsonListItem` updates its shared
+If a subscription delivers one message, `upsertJsonListItem` updates its shared
 entity record and appends its reference if absent, in a single commit. For a
 generated query, mark the operation `@updateable`:
 
 ```graphql
-query Sites($kind: String!) @updateable {
-  sites { id alerts(kind: $kind) { id title } }
+query ChatRooms($kind: String!) @updateable {
+  chatRooms { id messages(kind: $kind) { id text } }
 }
 ```
 
 ```dart
-final alerts = site.alerts;
-if (alerts != null) {
-  client.upsertJsonListItem(target: alerts, item: {'id': '1001', 'title': 'Door open'});
+final messages = chatRoom.messages;
+if (messages != null) {
+  client.upsertJsonListItem(target: messages, item: {'id': 'm1', 'text': 'Hello, world!'});
 }
 ```
 
@@ -80,22 +80,22 @@ scalar lists, polymorphic lists, or fields on independent fragment models.
 Without codegen, supply the address explicitly:
 
 ```dart
-// Registered query: query Sites($kind: String!) {
-//   sites { id alerts(kind: $kind) { id title } }
+// Registered query: query ChatRooms($kind: String!) {
+//   chatRooms { id messages(kind: $kind) { id text } }
 // }
 final present = client.upsertJsonListItem(
-  name: 'Sites',
-  path: ['sites', 'alerts'],
-  parentId: 'A',
-  variables: {'kind': 'open'},
-  item: {'id': '1001', 'title': 'Door open'},
+  name: 'ChatRooms',
+  path: ['chatRooms', 'messages'],
+  parentId: 'general',
+  variables: {'kind': 'unread'},
+  item: {'id': 'm1', 'text': 'Hello, world!'},
 );
 ```
 
 Use response names (including aliases) in the path. For example, with
-`open: alerts(kind: "open")` and `closed: alerts(kind: "closed")`, use `open`
-or `closed` to select the intended list. The parent
-ID identifies `Site:A` directly, regardless of which query populated it. For
+`unread: messages(kind: "unread")` and `read: messages(kind: "read")`, use `unread`
+or `read` to select the intended list. The parent
+ID identifies `ChatRoom:general` directly, regardless of which query populated it. For
 a query-root list, use a one-field path and omit `parentId`. Use concrete
 object types along the path and supply the full selected item, including `id`.
 As with a normal response write, fields outside the selection are preserved.

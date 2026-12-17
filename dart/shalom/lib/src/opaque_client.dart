@@ -253,7 +253,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   /// Use [target] from an `@updateable` query or supply [name] and [path].
   /// Normalize [item] using the list's item selection in the query, and
   /// append its reference if absent, in a single cache commit. For example,
-  /// `path: ['sites', 'alerts'], parentId: 'A'` targets `Site:A.alerts`.
+  /// `path: ['chatRooms', 'messages'], parentId: 'general'` targets `ChatRoom:general.messages`.
   /// Supply [parentId] for nested lists and omit it for query-root lists.
   /// Use the response alias in [path] when a field is aliased.
   /// [variables] resolve arguments on the selected list and its items. The

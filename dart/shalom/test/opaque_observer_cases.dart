@@ -27,12 +27,12 @@ class _ControlledLink extends GraphQLLink {
   }
 }
 
-class _OpenAlerts implements MutationInterface {
+class _StartChat implements MutationInterface {
   @override
-  String operation$Name() => 'OpenAlerts';
+  String operation$Name() => 'StartChat';
   @override
   JsonObject toJson() => {
-    'open': {'id': 'A', 'alerts': []},
+    'startChat': {'id': 'general', 'messages': []},
   };
   @override
   ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
@@ -103,36 +103,36 @@ void opaqueObserverCases() {
       final client = create(
         _NeverLink(),
         schema: '''
-      type Query { site: Site }
-      type Mutation { open: Site }
-      type Site { id: ID!, alerts: [Alert!] }
-      type Alert { id: ID!, title: String! }
+      type Query { chatRoom: ChatRoom }
+      type Mutation { startChat: ChatRoom }
+      type ChatRoom { id: ID!, messages: [Message!] }
+      type Message { id: ID!, text: String! }
     ''',
       );
       client.registerOperation(
         document: r'''
-      mutation OpenAlerts { open { id alerts { id title } } }
+      mutation StartChat { startChat { id messages { id text } } }
     ''',
       );
       client.registerOperation(
         document: r'''
-      query Alerts { site { id alerts { id title } } }
+      query Messages { chatRoom { id messages { id text } } }
     ''',
       );
       await client.writeJsonOperation(
-        name: 'Alerts',
+        name: 'Messages',
         data: {
-          'site': {'id': 'A', 'alerts': null},
+          'chatRoom': {'id': 'general', 'messages': null},
         },
       );
-      final mutation = _OpenAlerts();
+      final mutation = _StartChat();
       final id = await client.writeOptimistic(
         name: mutation.operation$Name(),
         data: mutation,
       );
       final events = StreamIterator(
         client.request<_TestData>(
-          name: 'Alerts',
+          name: 'Messages',
           executionPolicy: .cacheFirst,
           decoder: _tdJson,
           jsonDecoder: _TestData.new,
@@ -144,24 +144,24 @@ void opaqueObserverCases() {
           await events.moveNext().timeout(const Duration(seconds: 3)),
           isTrue,
         );
-        return (events.current as GraphQLData<_TestData>).data['site']['alerts']
+        return (events.current as GraphQLData<_TestData>).data['chatRoom']['messages']
             as List;
       }
 
       final before = await nextList();
-      final item = {'id': '1', 'title': 'Accepted'};
+      final item = {'id': '1', 'text': 'Accepted'};
       expect(
         client.upsertJsonListItem(
-          name: 'Alerts',
-          path: ['site', 'alerts'],
-          parentId: 'A',
+          name: 'Messages',
+          path: ['chatRoom', 'messages'],
+          parentId: 'general',
           item: item,
         ),
         isTrue,
       );
-      item['title'] = 'Changed by caller';
+      item['text'] = 'Changed by caller';
       expect(await nextList(), [
-        {'id': '1', 'title': 'Accepted'},
+        {'id': '1', 'text': 'Accepted'},
       ]);
       expect(before, isEmpty);
       expect(() => before.clear(), throwsUnsupportedError);
@@ -170,9 +170,9 @@ void opaqueObserverCases() {
       for (var attempt = 0; attempt < 2; attempt++) {
         await expectLater(client.rollbackOptimistic(id), throwsStateError);
         expect(
-          (await client.readJsonOperation(name: 'Alerts'))!['site']['alerts'],
+          (await client.readJsonOperation(name: 'Messages'))!['chatRoom']['messages'],
           [
-            {'id': '1', 'title': 'Accepted'},
+            {'id': '1', 'text': 'Accepted'},
           ],
         );
       }

@@ -64,14 +64,14 @@ Cache writes notify active observers:
 - List membership is not inferred unless the mutation response includes the parent/list field. For create/delete/add/remove list changes, update the relevant cached query or fragment yourself.
 
 For an insert-or-update, add `@updateable` to the **query operation** and regenerate.
-For example, `query Sites($kind: String!) @updateable { sites { id alerts(kind: $kind) { id title } } }`
-exposes `site.alerts` as a read-only `ShalomListRef` when `Site` has an `id`
-and `Alert` is an identified concrete type. In a mutation update callback:
+For example, `query ChatRooms($kind: String!) @updateable { chatRooms { id messages(kind: $kind) { id text } } }`
+exposes `chatRoom.messages` as a read-only `ShalomListRef` when `ChatRoom` has an `id`
+and `Message` is an identified concrete type. In a mutation update callback:
 
 ```dart
-final alerts = site.alerts;
-if (alerts != null) {
-  cache.upsertJsonListItem(target: alerts, item: {'id': alertId, 'title': title});
+final messages = chatRoom.messages;
+if (messages != null) {
+  cache.upsertJsonListItem(target: messages, item: {'id': messageId, 'text': text});
 }
 ```
 

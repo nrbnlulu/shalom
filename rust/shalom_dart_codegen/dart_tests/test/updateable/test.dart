@@ -2,10 +2,10 @@ import 'package:shalom/shalom.dart';
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
-import '__graphql__/SiteList.shalom.dart';
-import '__graphql__/SiteCards.shalom.dart';
-import '__graphql__/AlertCard.shalom.dart';
-import '__graphql__/Sites.shalom.dart';
+import '__graphql__/ChatRoomList.shalom.dart';
+import '__graphql__/ChatRoomCards.shalom.dart';
+import '__graphql__/MessageCard.shalom.dart';
+import '__graphql__/ChatRooms.shalom.dart';
 
 class _IdleLink extends GraphQLLink {
   @override
@@ -18,15 +18,15 @@ class _IdleLink extends GraphQLLink {
 void main() {
   test('observed fragment elements stay refs inside an updateable list', () {
     final json = {
-      'sites': [
+      'chatRooms': [
         {
-          'id': 'A',
-          'alerts': [
+          'id': 'general',
+          'messages': [
             {
-              r'$AlertCard': {
+              r'$MessageCard': {
                 '__shalom_observed_ref': {
-                  'observable_id': 'AlertCard',
-                  'anchor': 'Alert:1',
+                  'observable_id': 'MessageCard',
+                  'anchor': 'Message:1',
                 },
               },
             },
@@ -34,25 +34,26 @@ void main() {
         },
       ],
     };
-    final sites = SiteCardsData.fromShalomValue(shalomJsonValue(json)).sites;
-    final alerts = sites.single.alerts!;
-    expect(alerts, isA<ShalomListRef<AlertCardRef?>>());
+    final chatRooms = ChatRoomCardsData.fromShalomValue(shalomJsonValue(json))
+        .chatRooms;
+    final messages = chatRooms.single.messages!;
+    expect(messages, isA<ShalomListRef<MessageCardRef?>>());
     expect(
-      alerts.single!.toJson()['__shalom_observed_ref']['anchor'],
-      'Alert:1',
+      messages.single!.toJson()['__shalom_observed_ref']['anchor'],
+      'Message:1',
     );
   });
   test(
     'one-shot query strips the directive and returns an addressed empty list',
     () {
-      final meta = RequestSiteList().getRequestMeta();
+      final meta = RequestChatRoomList().getRequestMeta();
       expect(meta.request.query, isNot(contains('@updateable')));
-      final sites = meta.parseFn({'sites': []}).sites;
-      expect(sites, isA<ShalomListRef<SiteList_sites>>());
-      expect(sites.path, ['sites']);
-      expect(sites.parentId, isNull);
-      expect(sites.operation.operationName, 'SiteList');
-      expect(() => sites.clear(), throwsUnsupportedError);
+      final chatRooms = meta.parseFn({'chatRooms': []}).chatRooms;
+      expect(chatRooms, isA<ShalomListRef<ChatRoomList_chatRooms>>());
+      expect(chatRooms.path, ['chatRooms']);
+      expect(chatRooms.parentId, isNull);
+      expect(chatRooms.operation.operationName, 'ChatRoomList');
+      expect(() => chatRooms.clear(), throwsUnsupportedError);
     },
   );
 
@@ -63,80 +64,80 @@ void main() {
         nativeLibPath: resolveNativeLibPath(),
       );
       final client = ShalomRuntimeClient.create(
-        schemaSdl: 'type Query { sites: [Site!]!, tags: [String!]! } type Site { id: ID, alerts(kind:String!): [Alert] } type Alert { id: ID!, title: String! }',
+        schemaSdl: 'type Query { chatRooms: [ChatRoom!]!, tags: [String!]! } type ChatRoom { id: ID, messages(kind:String!): [Message] } type Message { id: ID!, text: String! }',
         link: _IdleLink(),
         config: runtimeConfig(gcInterval: const Duration(hours: 1)),
       );
       addTearDown(client.dispose);
       client.registerOperation(
-        document: r'query Sites($kind:String!) @updateable @observe { sites { id open_alerts:alerts(kind:$kind) { id title } } tags }',
+        document: r'query ChatRooms($kind:String!) @updateable @observe { chatRooms { id unread_messages:messages(kind:$kind) { id text } } tags }',
       );
       const seed = {
-        'sites': [
-          {'id': 'A', 'open_alerts': <JsonObject>[]},
-          {'id': 'B', 'open_alerts': null},
+        'chatRooms': [
+          {'id': 'general', 'unread_messages': <JsonObject>[]},
+          {'id': 'random', 'unread_messages': null},
         ],
         'tags': ['tag'],
       };
       final cache = CacheProxy(client);
-      for (final kind in ['open', 'closed']) {
+      for (final kind in ['unread', 'read']) {
         await client.writeJsonOperation(
-          name: 'Sites',
+          name: 'ChatRooms',
           variables: {'kind': kind},
           data: seed,
         );
       }
-      const vars = SitesVariables(kind: 'open');
-      final response = await SitesObservable(variables: vars)
+      const vars = ChatRoomsVariables(kind: 'unread');
+      final response = await ChatRoomsObservable(variables: vars)
           .observe(client)
           .first;
-      final data = (response as GraphQLData<SitesData>).data;
-      final alerts = data.sites.first.open_alerts!;
-      expect(identical(alerts.operation, data.sites.operation), isTrue);
-      expect(alerts.parentId, 'A');
-      expect(alerts.path, ['sites', 'open_alerts']);
-      expect(alerts.operation.variables!.toJsonValue(), {'kind': 'open'});
-      expect(data.sites.last.open_alerts, isNull);
+      final data = (response as GraphQLData<ChatRoomsData>).data;
+      final messages = data.chatRooms.first.unread_messages!;
+      expect(identical(messages.operation, data.chatRooms.operation), isTrue);
+      expect(messages.parentId, 'general');
+      expect(messages.path, ['chatRooms', 'unread_messages']);
+      expect(messages.operation.variables!.toJsonValue(), {'kind': 'unread'});
+      expect(data.chatRooms.last.unread_messages, isNull);
       expect(data.tags, isNot(isA<ShalomListRef>()));
       expect(data.toShalomValue().toJsonValue(), seed);
       expect(data.toJson(), seed);
-      final anonymous = SitesData.fromJson({
-        'sites': [
-          {'id': null, 'open_alerts': []},
+      final anonymous = ChatRoomsData.fromJson({
+        'chatRooms': [
+          {'id': null, 'unread_messages': []},
         ],
         'tags': [],
-      }, operation$: alerts.operation).sites.single.open_alerts!;
+      }, operation$: messages.operation).chatRooms.single.unread_messages!;
       expect(
         client.upsertJsonListItem(
           target: anonymous,
-          item: {'id': '3', 'title': 'Missing parent'},
+          item: {'id': '3', 'text': 'Missing parent'},
         ),
         isFalse,
       );
       expect(
         cache.upsertJsonListItem(
-          target: alerts,
-          item: {'id': '1', 'title': 'First'},
+          target: messages,
+          item: {'id': '1', 'text': 'First'},
         ),
         isTrue,
       );
       expect(
         client.upsertJsonListItem(
-          target: alerts,
-          item: {'id': '2', 'title': 'Second'},
+          target: messages,
+          item: {'id': '2', 'text': 'Second'},
         ),
         isTrue,
       );
-      expect(alerts, isEmpty);
-      final now = (await SitesData.readFrom(cache, variables: vars))!;
-      expect(now.sites.first.open_alerts!.map((a) => a!.title), [
+      expect(messages, isEmpty);
+      final now = (await ChatRoomsData.readFrom(cache, variables: vars))!;
+      expect(now.chatRooms.first.unread_messages!.map((a) => a!.text), [
         'First',
         'Second',
       ]);
       expect(
         await client.readJsonOperation(
-          name: 'Sites',
-          variables: {'kind': 'closed'},
+          name: 'ChatRooms',
+          variables: {'kind': 'read'},
         ),
         seed,
       );
