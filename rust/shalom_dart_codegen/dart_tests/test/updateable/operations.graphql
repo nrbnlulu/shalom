@@ -1,0 +1,9 @@
+query ChatRooms($kind: String!) @updateable @observe {
+  chatRooms { id unread_messages: messages(kind: $kind) { id text } }
+  tags
+}
+
+query ChatRoomList @updateable { chatRooms { id } }
+
+fragment MessageCard on Message @observe { id text }
+query ChatRoomCards @observe @updateable { chatRooms { id messages(kind: "unread") { ...MessageCard } } }

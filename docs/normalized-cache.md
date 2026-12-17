@@ -49,6 +49,67 @@ for reactive, entity-scoped UI. Because reads are cache-first by default
 data changes, even if that change came from a different operation or a
 mutation elsewhere in the app.
 
+## Appending a subscription item to a cached list
+
+If a subscription delivers one message, `upsertJsonListItem` updates its shared
+entity record and appends its reference if absent, in a single commit. For a
+generated query, mark the operation `@updateable`:
+
+```graphql
+query ChatRooms($kind: String!) @updateable {
+  chatRooms { id messages(kind: $kind) { id text } }
+}
+```
+
+```dart
+final messages = chatRoom.messages;
+if (messages != null) {
+  client.upsertJsonListItem(target: messages, item: {'id': 'm1', 'text': 'Hello, world!'});
+}
+```
+
+A `ShalomListRef<T>` is a read-only list snapshot. Its address includes the
+operation variables, field path and, for nested lists, the parent entity ID.
+An empty list can receive its first item. The write targets the current cache,
+so even an older snapshot can be used without overwriting intervening changes.
+`CacheProxy` accepts the same `target` inside mutation update callbacks.
+The directive is query-only and is removed from the request sent to the server.
+It wraps concrete identified object lists on generated query models, not
+scalar lists, polymorphic lists, or fields on independent fragment models.
+
+Without codegen, supply the address explicitly:
+
+```dart
+// Registered query: query ChatRooms($kind: String!) {
+//   chatRooms { id messages(kind: $kind) { id text } }
+// }
+final present = client.upsertJsonListItem(
+  name: 'ChatRooms',
+  path: ['chatRooms', 'messages'],
+  parentId: 'general',
+  variables: {'kind': 'unread'},
+  item: {'id': 'm1', 'text': 'Hello, world!'},
+);
+```
+
+Use response names (including aliases) in the path. For example, with
+`unread: messages(kind: "unread")` and `read: messages(kind: "read")`, use `unread`
+or `read` to select the intended list. The parent
+ID identifies `ChatRoom:general` directly, regardless of which query populated it. For
+a query-root list, use a one-field path and omit `parentId`. Use concrete
+object types along the path and supply the full selected item, including `id`.
+As with a normal response write, fields outside the selection are preserved.
+
+The first insertion appends at the end. Later writes for the same ID update
+the shared record without moving or adding references, including when the list
+already contains duplicates. An identical replay produces no notification.
+Only the selected argument variant gets the new reference; other lists already
+referencing the entity see its updated fields. Watchers receive the committed
+snapshot and previously delivered snapshots keep their old values. A missing
+parent or absent/null list returns `false` without creating either record.
+If rolling back an optimistic write would remove a list needed by an already
+accepted delta, rollback throws `StateError` and preserves the cache and journal.
+
 ## Updating lists after mutations
 
 When a mutation creates, deletes, adds, or removes items, the mutation response normalizes the target entity automatically, but GraphQL servers typically don't return the entire parent list.

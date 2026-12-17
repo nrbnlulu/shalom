@@ -107,7 +107,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
                 let mut selected = CacheRecord::new();
                 for selection in &selections {
                     let key = field_cache_key(
-                        selection.self_selection_name(),
+                        selection.schema_field_name(),
                         &selection.arguments,
                         variables,
                     );
@@ -128,13 +128,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
                 Ok(normalizer.changed)
             }
             Err(error) => {
-                for (key, previous) in normalizer.snapshot {
-                    if let Some(record) = previous {
-                        normalizer.cache.insert(key, record);
-                    } else {
-                        normalizer.cache.remove(&key);
-                    }
-                }
+                normalizer.restore_snapshot();
                 Err(error)
             }
         };
@@ -143,6 +137,100 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             cache.insert(root.to_owned(), untouched);
         }
         result
+    }
+
+    fn restore_snapshot(self) {
+        for (key, previous) in self.snapshot {
+            if let Some(record) = previous {
+                self.cache.insert(key, record);
+            } else {
+                self.cache.remove(&key);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn upsert_list_item<I: JsonInput<Scalar = S>>(
+        ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        parent: &str,
+        key: String,
+        kind: &SelectionKind,
+        input: I,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<CacheKey>>> {
+        let SelectionKind::Object(object) = kind else {
+            anyhow::bail!("expected a list of concrete objects");
+        };
+        let list = match cache.get(parent).and_then(|r| r.get(&key)) {
+            Some(CacheValue::List(list)) => list,
+            None => return Ok(None),
+            Some(CacheValue::Scalar(s)) if s.is_null() => return Ok(None),
+            _ => anyhow::bail!("expected a cached list at {parent}.{key}"),
+        };
+        anyhow::ensure!(input.is_object(), "expected an object for list upsert");
+        let typename = &object.common.schema_typename;
+        if let Some(value) = input.field("__typename")? {
+            anyhow::ensure!(
+                value.string()?.as_ref() == Some(typename),
+                "expected {typename}"
+            );
+        }
+        let id = input
+            .field("id")?
+            .map(I::id)
+            .transpose()?
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("list upsert requires an id"))?;
+        let entity = format!("{typename}:{id}");
+        let new_entity = cache.get(&entity).is_none();
+        let position = list.iter().position(|v| v.as_ref_key() == Some(&entity));
+        let index = position.unwrap_or(list.len());
+        let locator = CacheLocator::root(parent.to_owned()).child_field(key.clone());
+        let dependency = locator.to_path_key();
+        let mut normalizer = Normalizer::with_input(ctx, cache, variables, true, None);
+        let result = normalizer.normalize_object_field(
+            plans,
+            &FieldSelection::new(selection_common_for_list_item(), kind.clone(), Vec::new()),
+            input,
+            None,
+            parent,
+            &format!("{key}[{index}]"),
+            locator.child_index(index),
+        );
+        if let Err(error) = result {
+            normalizer.restore_snapshot();
+            return Err(error);
+        }
+        // A nested selection can point back to the target. It must not
+        // replace the very list whose ordering this delta promises to keep.
+        if let Some(Some(before)) = normalizer.snapshot.get(parent)
+            && before.get(&key) != normalizer.cache.get(parent).and_then(|r| r.get(&key))
+        {
+            normalizer.restore_snapshot();
+            anyhow::bail!("item also changes the target list {dependency}");
+        }
+        if position.is_none() {
+            let Some(CacheValue::List(list)) = normalizer
+                .cache
+                .get_mut(parent)
+                .and_then(|r| r.get_mut(&key))
+            else {
+                normalizer.restore_snapshot();
+                anyhow::bail!("item replaced the target list {dependency}");
+            };
+            list.push(CacheValue::Ref(entity.clone()));
+            normalizer.changed.insert(dependency);
+        }
+        if new_entity {
+            normalizer.changed.insert(entity);
+        }
+        normalizer.commit_refs();
+        normalizer
+            .cache
+            .include_entity_dependencies(&mut normalizer.changed);
+        Ok(Some(normalizer.changed))
     }
 
     /// Only for an unpublished staging cache: the caller discards the whole
@@ -176,7 +264,11 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             "Invalid list window"
         );
         if range.start != 0 {
-            let key = field_cache_key(field, &selection.arguments, variables);
+            let key = field_cache_key(
+                selection.schema_field_name(),
+                &selection.arguments,
+                variables,
+            );
             let existing = cache
                 .get(operation_root(op))
                 .and_then(|record| record.get(&key));
@@ -396,12 +488,12 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
         let root_locator = CacheLocator::root(entity_key.to_string());
 
         for selection in selections {
-            let field_name = selection.self_selection_name().clone();
-            let raw_value = data.field(&field_name)?;
-            let field_cache_key =
-                field_cache_key(&field_name, &selection.arguments, self.variables);
+            let response_name = selection.self_selection_name().clone();
+            let field_name = selection.schema_field_name();
+            let raw_value = data.field(&response_name)?;
+            let field_cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
             let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
+                field_path_segment(field_name, &selection.arguments, self.variables);
             let field_ref_key = format!("{entity_key}.{field_segment}");
             let cached_value = next_root.remove(&field_cache_key);
             let field_locator = root_locator.child_field(field_cache_key.clone());
@@ -423,7 +515,7 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             )?;
 
             if self.output_scalar.is_some() {
-                output.insert(field_name, normalized);
+                output.insert(response_name, normalized);
             }
         }
 
@@ -459,7 +551,7 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
                     Some(_) => true,
                     None => has_field,
                 };
-                if changed && selection.self_selection_name() != "__typename" {
+                if changed && selection.schema_field_name() != "__typename" {
                     self.changed.insert(field_ref_key.to_string());
                 }
                 let output = self.scalar_output(&scalar);
@@ -800,12 +892,12 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
         };
 
         for selection in &plan.fields {
-            let field_name = selection.self_selection_name().clone();
-            let raw_value = raw_obj.field(&field_name)?;
-            let field_cache_key =
-                field_cache_key(&field_name, &selection.arguments, self.variables);
+            let response_name = selection.self_selection_name().clone();
+            let field_name = selection.schema_field_name();
+            let raw_value = raw_obj.field(&response_name)?;
+            let field_cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
             let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
+                field_path_segment(field_name, &selection.arguments, self.variables);
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = next_record.remove(&field_cache_key);
             let field_locator = record_locator.child_field(field_cache_key.clone());
@@ -827,7 +919,7 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             )?;
 
             if self.output_scalar.is_some() {
-                output.insert(field_name, normalized);
+                output.insert(response_name, normalized);
             }
         }
 
@@ -919,6 +1011,7 @@ fn list_item_identity<S: Clone>(value: &CacheValue<S>) -> ListItemIdentity<S> {
 fn selection_common_for_list_item() -> shalom_core::operation::types::FieldSelectionCommon {
     shalom_core::operation::types::FieldSelectionCommon {
         name: "__item".to_string(),
+        schema_name: None,
         description: None,
     }
 }

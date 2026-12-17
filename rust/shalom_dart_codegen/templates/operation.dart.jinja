@@ -43,12 +43,15 @@ class {{ operation_name }}Data implements shalom_core.OperationInterface{% if is
         {{ operation_name }}Variables? variables,
         }{% endif %}
     ) async {
+        {% if context.operation.updateable %}
+        final operation$ = shalom_core.OperationRef(operationName: '{{ operation_name }}'{% if op_variables_exist %}, variables: variables?.toShalomValue(){% endif %});
+        {% endif %}
         return await cache.readOperation<{{ operation_name }}Data>(
             name: '{{ operation_name }}',
-            decoder: fromShalomValue,
-            jsonDecoder: fromJson,
+            decoder: {% if context.operation.updateable %}(data) => fromShalomValue(data, operation$: operation$){% else %}fromShalomValue{% endif %},
+            jsonDecoder: {% if context.operation.updateable %}(data) => fromJson(data, operation$: operation$){% else %}fromJson{% endif %},
             {% if op_variables_exist %}
-            variables: variables?.toShalomValue(),
+            variables: {% if context.operation.updateable %}operation$.variables{% else %}variables?.toShalomValue(){% endif %},
             {% endif %}
         );
     }
@@ -139,14 +142,21 @@ final class {{ operation_name }}Observable {
     String operation$Name() => '{{ operation_name }}';
 
     Stream<shalom_core.GraphQLResponse<{{ operation_name }}Data>> observe(shalom_core.ShalomRuntimeClient client) {
+        {% if context.operation.updateable %}
+        final operation$ = shalom_core.OperationRef(operationName: operation$Name(){% if op_variables_exist %}, variables: variables.toShalomValue(){% endif %});
+        {% endif %}
         return client.request<{{ operation_name }}Data>(
             name: operation$Name(),
             {% if op_variables_exist %}
+            {% if context.operation.updateable %}
+            variables: operation$.variables,
+            {% else %}
             variables: client.usesOpaqueCache ? null : variables.toShalomValue(),
             jsonVariables: client.usesOpaqueCache ? variables.toJson() : null,
             {% endif %}
-            decoder: {{ operation_name }}Data.fromShalomValue,
-            jsonDecoder: {{ operation_name }}Data.fromJson,
+            {% endif %}
+            decoder: {% if context.operation.updateable %}(data) => {{ operation_name }}Data.fromShalomValue(data, operation$: operation$){% else %}{{ operation_name }}Data.fromShalomValue{% endif %},
+            jsonDecoder: {% if context.operation.updateable %}(data) => {{ operation_name }}Data.fromJson(data, operation$: operation$){% else %}{{ operation_name }}Data.fromJson{% endif %},
             executionPolicy: executionPolicy,
             retryDelay: retryDelay,
             autoRefetch: autoRefetch,
@@ -224,6 +234,9 @@ class Request{{ operation_name }} extends shalom_core.Requestable<{{operation_na
     @override
     shalom_core.RequestMeta<{{operation_name}}Data> getRequestMeta(){
         shalom_core.JsonObject variablesJson = {% if op_variables_exist %} variables.toJson() {% else %} {}  {% endif %};
+        {% if context.operation.updateable %}
+        final operation$ = shalom_core.OperationRef(operationName: '{{ operation_name }}'{% if op_variables_exist %}, variables: shalom_core.shalomJsonValue(variablesJson){% endif %});
+        {% endif %}
         final request = shalom_core.Request(
             query: r"""
             {{context.resolved_query}}
@@ -234,7 +247,7 @@ class Request{{ operation_name }} extends shalom_core.Requestable<{{operation_na
         );
         return shalom_core.RequestMeta(
             request: request,
-            parseFn: (shalom_core.JsonObject data) => {{operation_name}}Data.fromJson(data),
+            parseFn: (shalom_core.JsonObject data) => {{operation_name}}Data.fromJson(data{% if context.operation.updateable %}, operation$: operation${% endif %}),
         );
     }
 }

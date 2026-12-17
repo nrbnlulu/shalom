@@ -1,0 +1,3 @@
+type Query { chatRooms: [ChatRoom!]!, tags: [String!]! }
+type ChatRoom { id: ID, messages(kind: String!): [Message] }
+type Message { id: ID!, text: String! }

@@ -128,7 +128,7 @@ null
         {% if is_optional %}
             {{value_symbol}} == null ? null :
         {% endif -%}
-        {{ selection.path_name }}.fromJson({{ value_symbol }} as shalom_core.JsonObject)
+        {{ selection.path_name }}.fromJson({{ value_symbol }} as shalom_core.JsonObject{% if updateable_lists is defined and selection.path_name in updateable_lists %}, operation$: operation${% endif %})
     {% elif selection.kind == "Union" %}
         {% if is_optional %}
             {{value_symbol}} == null ? null :
@@ -298,11 +298,24 @@ null
 {% macro selection_object_impl(typename, selection_object, is_root_selection=false, full_name=none, is_multi_type_member=false, shared_selections=none, use_observe=true) %}
     static String G__typename = "{{selection_object.schema_typename}}";
     {% set lookup_name = full_name if full_name else typename %}
+    {% set bound = updateable_lists is defined and lookup_name in updateable_lists %}
+    {% set targets = updateable_lists[lookup_name] if bound else {} %}
+    {% set ref_param -%}
+        {% if bound %}, {
+            {% if op_variables_exist %}required shalom_core.OperationRef operation$
+            {% else %}shalom_core.OperationRef operation$ = const shalom_core.OperationRef(operationName: '{{ operation_name }}')
+            {% endif %}
+        }{% endif %}
+    {%- endset %}
     {% set selections = shared_selections or selection_object.selections %}
     /// class members
     {% for selection in selections -%}
         {% if selection.name != "__typename" -%}
+            {% if selection.name in targets %}
+            final shalom_core.ShalomListRef<{{ type_name_for_selection_observe_mode(selection.of_kind, use_observe) }}>{{ "?" if selection.is_optional }} {{ selection.name }};
+            {% else %}
             final {{ type_name_for_selection_observe_mode(selection, use_observe) }} {{ selection.name }};
+            {% endif %}
         {% endif %}
     {% endfor %}
 
@@ -377,10 +390,19 @@ null
     {% endfor %}
     });
 
-    static {{ typename }} fromJson(shalom_core.JsonObject data) {
+    static {{ typename }} fromJson(shalom_core.JsonObject data{{ ref_param }}) {
         {% for selection in selections if selection.name != "__typename" -%}
             {% set raw_value_symbol = "data['" + selection.name + "']" -%}
+            {% if selection.name in targets %}
+            final {{selection.name}}$value = {% if selection.is_optional %}{{raw_value_symbol}} == null ? null : {% endif %}shalom_core.ShalomListRef<{{ type_name_for_selection_observe_mode(selection.of_kind, use_observe) }}>(
+                operation: operation$,
+                path: const [{% for segment in targets[selection.name] %}'{{ segment }}', {% endfor %}],
+                {% if not is_root_selection %}parentId: data['id']?.toString(),{% endif %}
+                items: ({{raw_value_symbol}} as List).map((e) => {{ _deserialize_selection_from_json_macro("e", selection.of_kind, selection.of_kind.is_optional, use_observe) }}),
+            );
+            {% else %}
             final {{type_name_for_selection_observe_mode(selection, use_observe)}} {{selection.name}}$value = {{ _deserialize_selection_from_json_macro(raw_value_symbol, selection, selection.is_optional, use_observe) }};
+            {% endif %}
         {% endfor -%}
         return {{ typename }}(
             {% for selection in selections -%}
@@ -391,7 +413,10 @@ null
         );
     }
 
-    static {{ typename }} fromShalomValue(shalom_core.ShalomJsonValue data) {
+    static {{ typename }} fromShalomValue(shalom_core.ShalomJsonValue data{{ ref_param }}) {
+        {% if bound %}
+        return fromJson(data.toJsonValue() as shalom_core.JsonObject, operation$: operation$);
+        {% else %}
         {% for selection in selections if selection.name != "__typename" -%}
             final shalom_core.ShalomJsonValue? {{selection.name}}$raw = data.field('{{selection.name}}');
             {% set raw_value_symbol = selection.name + "$raw" -%}
@@ -402,6 +427,7 @@ null
                 {{selection.name}}: {{selection.name}}$value,
             {% endfor -%}
         );
+        {% endif %}
     }
 {% endmacro %}
 

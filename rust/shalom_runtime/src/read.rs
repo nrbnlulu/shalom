@@ -92,10 +92,11 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         let mut output = Vec::with_capacity(selections.len());
 
         for selection in selections {
-            let field_name = selection.self_selection_name().clone();
-            let cache_key = field_cache_key(&field_name, &selection.arguments, self.variables);
+            let response_name = selection.self_selection_name().clone();
+            let field_name = selection.schema_field_name();
+            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
             let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
+                field_path_segment(field_name, &selection.arguments, self.variables);
             let field_ref_key = format!("{}.{}", root_key, field_segment);
             let cached_value = root_record.and_then(|record| record.get(&cache_key));
 
@@ -113,7 +114,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 missing_refs,
             )?;
 
-            output.push((field_name, value));
+            output.push((response_name, value));
         }
 
         self.output.object(output)
@@ -292,10 +293,11 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         let mut output = Vec::with_capacity(plan.fields.len() + observed_frags.len());
 
         for selection in &plan.fields {
-            let field_name = selection.self_selection_name().clone();
-            let cache_key = field_cache_key(&field_name, &selection.arguments, self.variables);
+            let response_name = selection.self_selection_name().clone();
+            let field_name = selection.schema_field_name();
+            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
             let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
+                field_path_segment(field_name, &selection.arguments, self.variables);
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = record.get(&cache_key);
 
@@ -312,7 +314,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 missing_refs,
             )?;
 
-            output.push((field_name, value));
+            output.push((response_name, value));
         }
 
         if let Some(scope_start) = scope_start {
@@ -463,10 +465,11 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         refs.insert(object_ref_key.to_string());
 
         for selection in selections {
-            let field_name = selection.self_selection_name().clone();
-            let cache_key = field_cache_key(&field_name, &selection.arguments, self.variables);
+            let response_name = selection.self_selection_name().clone();
+            let field_name = selection.schema_field_name();
+            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
             let field_segment =
-                field_path_segment(&field_name, &selection.arguments, self.variables);
+                field_path_segment(field_name, &selection.arguments, self.variables);
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = record.get(&cache_key);
 
@@ -483,7 +486,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 missing_refs,
             )?;
 
-            output.push((field_name, value));
+            output.push((response_name, value));
         }
 
         if is_union_interface && cached_typename_from_record(record).is_none() {
@@ -507,6 +510,7 @@ fn cached_typename_from_record<S: ShalomCacheValue>(record: &CacheRecord<S>) -> 
 fn selection_common_for_list_item() -> shalom_core::operation::types::FieldSelectionCommon {
     shalom_core::operation::types::FieldSelectionCommon {
         name: "__item".to_string(),
+        schema_name: None,
         description: None,
     }
 }

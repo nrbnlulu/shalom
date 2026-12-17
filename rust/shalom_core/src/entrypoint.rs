@@ -60,6 +60,11 @@ pub fn find_graphql_files(pwd: &Path) -> FoundGqlFiles {
 pub fn parse_schema(schema: &str) -> anyhow::Result<SharedSchemaContext> {
     let schema = ensure_observe_directive(schema);
     let schema = ensure_unwrap_directive(&schema);
+    let schema = if schema.contains("directive @updateable") {
+        schema
+    } else {
+        format!("{schema}\ndirective @updateable on QUERY\n")
+    };
     schema::resolver::resolve(&schema)
 }
 

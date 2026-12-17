@@ -27,6 +27,17 @@ class _ControlledLink extends GraphQLLink {
   }
 }
 
+class _StartChat implements MutationInterface {
+  @override
+  String operation$Name() => 'StartChat';
+  @override
+  JsonObject toJson() => {
+    'startChat': {'id': 'general', 'messages': []},
+  };
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
+}
+
 void opaqueObserverCases() {
   ShalomRuntimeClient create(GraphQLLink link, {String schema = _schemaSdl}) {
     final c = ShalomRuntimeClient.create(
@@ -37,6 +48,136 @@ void opaqueObserverCases() {
     addTearDown(c.dispose);
     return c;
   }
+
+  test(
+    'uncached requests deliver data without writing shared entities',
+    () async {
+      final link = _ControlledLink();
+      final client = create(
+        link,
+        schema: '''
+      type Query { item: Item! }
+      type Subscription { updates: Item! }
+      type Item { id: ID!, title: String! }
+      ''',
+      );
+      client.registerOperation(
+        document: 'query ItemQuery { item { id title } }',
+      );
+      client.registerOperation(
+        document: 'subscription Updates { updates { id title } }',
+      );
+      final current = {
+        'item': {'id': '1', 'title': 'Current'},
+      };
+      await client.writeJsonOperation(name: 'ItemQuery', data: current);
+
+      final responses = StreamIterator(
+        client.requestUncached(name: 'Updates', decoder: (data) => data),
+      );
+      addTearDown(responses.cancel);
+      final first = responses.moveNext();
+      await link.waitForCalls(1);
+      final stale = {
+        'updates': {'id': '1', 'title': 'Stale'},
+      };
+      link.streams.single.add(
+        GraphQLData(data: DartGraphQLLinkPayload(data: stale)),
+      );
+      expect(await first, isTrue);
+      expect(
+        responses.current,
+        isA<GraphQLData<JsonObject>>().having((e) => e.data, 'data', stale),
+      );
+      expect(await client.readJsonOperation(name: 'ItemQuery'), current);
+      expect(await client.readJsonOperation(name: 'Updates'), isNull);
+      final next = responses.moveNext();
+      await link.streams.single.close();
+      expect(await next, isFalse);
+    },
+  );
+
+  test(
+    'rollback restores the journal when a committed delta loses its target',
+    () async {
+      final client = create(
+        _NeverLink(),
+        schema: '''
+      type Query { chatRoom: ChatRoom }
+      type Mutation { startChat: ChatRoom }
+      type ChatRoom { id: ID!, messages: [Message!] }
+      type Message { id: ID!, text: String! }
+    ''',
+      );
+      client.registerOperation(
+        document: r'''
+      mutation StartChat { startChat { id messages { id text } } }
+    ''',
+      );
+      client.registerOperation(
+        document: r'''
+      query Messages { chatRoom { id messages { id text } } }
+    ''',
+      );
+      await client.writeJsonOperation(
+        name: 'Messages',
+        data: {
+          'chatRoom': {'id': 'general', 'messages': null},
+        },
+      );
+      final mutation = _StartChat();
+      final id = await client.writeOptimistic(
+        name: mutation.operation$Name(),
+        data: mutation,
+      );
+      final events = StreamIterator(
+        client.request<_TestData>(
+          name: 'Messages',
+          executionPolicy: .cacheFirst,
+          decoder: _tdJson,
+          jsonDecoder: _TestData.new,
+        ),
+      );
+      addTearDown(events.cancel);
+      Future<List> nextList() async {
+        expect(
+          await events.moveNext().timeout(const Duration(seconds: 3)),
+          isTrue,
+        );
+        return (events.current as GraphQLData<_TestData>).data['chatRoom']['messages']
+            as List;
+      }
+
+      final before = await nextList();
+      final item = {'id': '1', 'text': 'Accepted'};
+      expect(
+        client.upsertJsonListItem(
+          name: 'Messages',
+          path: ['chatRoom', 'messages'],
+          parentId: 'general',
+          item: item,
+        ),
+        isTrue,
+      );
+      item['text'] = 'Changed by caller';
+      expect(await nextList(), [
+        {'id': '1', 'text': 'Accepted'},
+      ]);
+      expect(before, isEmpty);
+      expect(() => before.clear(), throwsUnsupportedError);
+      // Both attempts must fail: the first must restore the cache *and* retain
+      // the journal, including the bridge-owned copy of the accepted payload.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(client.rollbackOptimistic(id), throwsStateError);
+        expect(
+          (await client.readJsonOperation(name: 'Messages'))!['chatRoom']['messages'],
+          [
+            {'id': '1', 'text': 'Accepted'},
+          ],
+        );
+      }
+    },
+  );
 
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());

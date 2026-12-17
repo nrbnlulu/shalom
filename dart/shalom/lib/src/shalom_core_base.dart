@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show PlatformInt64Util;
 import 'package:shalom/src/rust/api/json.dart' as rs_json;
@@ -97,6 +99,21 @@ class OperationRef {
   final ShalomJsonValue? variables;
 
   const OperationRef({required this.operationName, this.variables});
+}
+
+/// Read-only query snapshot with the address of its normalized list field.
+class ShalomListRef<T> extends UnmodifiableListView<T> {
+  final OperationRef operation;
+  final List<String> path;
+  final String? parentId;
+
+  ShalomListRef({
+    required Iterable<T> items,
+    required this.operation,
+    required List<String> path,
+    this.parentId,
+  }) : path = List.unmodifiable(path),
+       super(List<T>.unmodifiable(items));
 }
 
 /// Marker for operation/fragment data types that can be safely observed

@@ -34,6 +34,9 @@ pub enum OperationType {
 pub struct FieldSelectionCommon {
     #[serde(default)]
     pub name: String,
+    /// Original GraphQL field for an aliased response name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_name: Option<String>,
     pub description: Option<String>,
 }
 
@@ -124,6 +127,13 @@ impl FieldSelection {
 
     pub fn self_selection_name(&self) -> &String {
         &self.selection_common.name
+    }
+
+    pub fn schema_field_name(&self) -> &str {
+        self.selection_common
+            .schema_name
+            .as_deref()
+            .unwrap_or(self.self_selection_name())
     }
 
     pub fn as_interface_selection(&self) -> Option<&SharedInterfaceSelection> {

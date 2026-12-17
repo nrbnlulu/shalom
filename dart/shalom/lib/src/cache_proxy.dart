@@ -1,5 +1,10 @@
 import 'package:shalom/src/shalom_core_base.dart'
-    show FragmentInterface, OperationInterface, ShalomJsonValue, JsonObject;
+    show
+        FragmentInterface,
+        OperationInterface,
+        ShalomJsonValue,
+        JsonObject,
+        ShalomListRef;
 
 import 'runtime_client.dart' show ShalomRuntimeClient;
 
@@ -12,6 +17,12 @@ class CacheProxy {
   final ShalomRuntimeClient _client;
 
   const CacheProxy(this._client);
+
+  /// Atomically upsert into a list returned by an `@updateable` query.
+  bool upsertJsonListItem({
+    required ShalomListRef<Object?> target,
+    required JsonObject item,
+  }) => _client.upsertJsonListItem(target: target, item: item);
 
   /// Read the current cache for operation [name].
   ///

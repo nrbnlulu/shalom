@@ -86,6 +86,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     String? name,
     JsonObject? vars,
     String? anchor,
+    List<String>? listPath,
     int? watch,
     int? start,
     int? end,
@@ -97,6 +98,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       'name': ?name,
       'vars': ?vars,
       'anchor': ?anchor,
+      'listPath': ?listPath,
       'watch': ?watch,
       'start': ?start,
       'end': ?end,
@@ -426,6 +428,35 @@ final class _OpaqueCache implements OpaqueCacheApi {
   void _finishPending() {
     final pending = _pending;
     if (pending != null) _advance(pending, drain: true);
+  }
+
+  @override
+  bool upsertListItem(
+    String name,
+    List<String> path,
+    JsonObject item, {
+    String? parentId,
+    JsonObject? variables,
+  }) {
+    _finishPending();
+    _enter();
+    try {
+      final result = _command(
+        'upsertListItem',
+        name: name,
+        vars: variables,
+        listPath: path,
+        anchor: parentId,
+        data: item,
+        start: -1,
+      );
+      if (result == null) return false;
+      _revision++;
+      _publish(result);
+      return true;
+    } finally {
+      _busy = false;
+    }
   }
 
   @override

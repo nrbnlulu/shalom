@@ -150,6 +150,11 @@ fn test_runtime_metadata_dart() {
     run_dart_tests_for_usecase("runtime_metadata");
 }
 
+#[test]
+fn test_updateable_dart() {
+    run_dart_tests_for_usecase("updateable");
+}
+
 // -------------------------------------------------------------------------
 // Flutter tests
 // -------------------------------------------------------------------------

@@ -63,6 +63,24 @@ Cache writes notify active observers:
 - Mutation responses are normalized automatically and update shared entities.
 - List membership is not inferred unless the mutation response includes the parent/list field. For create/delete/add/remove list changes, update the relevant cached query or fragment yourself.
 
+For an insert-or-update, add `@updateable` to the **query operation** and regenerate.
+For example, `query ChatRooms($kind: String!) @updateable { chatRooms { id messages(kind: $kind) { id text } } }`
+exposes `chatRoom.messages` as a read-only `ShalomListRef` when `ChatRoom` has an `id`
+and `Message` is an identified concrete type. In a mutation update callback:
+
+```dart
+final messages = chatRoom.messages;
+if (messages != null) {
+  cache.upsertJsonListItem(target: messages, item: {'id': messageId, 'text': text});
+}
+```
+
+Pass the full selected item. The ref already carries the query variables, field path
+(including aliases), and parent ID. An empty list is a valid target; a stale ref
+writes to the current cache and returns `false` if the list disappeared. Existing
+IDs keep their positions. The original snapshot stays unchanged. `@updateable`
+is client-only and independent of `@observe` and `@unwrap`.
+
 For network errors and GraphQL errors, handle all response variants:
 
 ```dart

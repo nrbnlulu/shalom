@@ -1289,7 +1289,7 @@ impl ShalomRuntime {
             if let Some(record) = cache.get_mut(root_key) {
                 for vars in &variable_sets {
                     for selection in &selections {
-                        let field_name = selection.self_selection_name();
+                        let field_name = selection.schema_field_name();
                         if field_name == "__typename" {
                             continue;
                         }

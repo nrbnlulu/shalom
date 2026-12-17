@@ -250,6 +250,74 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? variables,
   }) => _writeAsync(name, data, variables);
 
+  /// Use [target] from an `@updateable` query or supply [name] and [path].
+  /// Normalize [item] using the list's item selection in the query, and
+  /// append its reference if absent, in a single cache commit. For example,
+  /// `path: ['chatRooms', 'messages'], parentId: 'general'` targets `ChatRoom:general.messages`.
+  /// Supply [parentId] for nested lists and omit it for query-root lists.
+  /// Use the response alias in [path] when a field is aliased.
+  /// [variables] resolve arguments on the selected list and its items. The
+  /// item must be a full response for the selected concrete type with an `id`.
+  ///
+  /// Existing positions (including duplicates) are preserved. Replaying
+  /// identical data does not emit another snapshot. Returns false if the
+  /// parent or list is missing or null, without writing the item.
+  bool upsertJsonListItem({
+    ShalomListRef<Object?>? target,
+    String? name,
+    List<String>? path,
+    String? parentId,
+    required JsonObject item,
+    JsonObject? variables,
+  }) {
+    _live();
+    if (target != null) {
+      if (name != null ||
+          path != null ||
+          parentId != null ||
+          variables != null) {
+        throw ArgumentError(
+          'Provide a target or an explicit list address, not both',
+        );
+      }
+      // An object with a nullable ID can be returned as an embedded record.
+      // It has no entity key to write to, even though its list is readable.
+      if (target.path.length > 1 && target.parentId == null) return false;
+      name = target.operation.operationName;
+      path = target.path;
+      parentId = target.parentId;
+      variables = _vars(target.operation.variables);
+    }
+    if (name == null || path == null) {
+      throw ArgumentError('Provide a target or both name and path');
+    }
+    final operationName = name;
+    final keep = _journal.isNotEmpty;
+    final fields = keep ? List<String>.of(path) : path;
+    final payload = keep ? _copy(item) : item;
+    final vars = keep && variables != null ? _copy(variables) : variables;
+    bool apply() => _cache.upsertListItem(
+      operationName,
+      fields,
+      payload,
+      parentId: parentId,
+      variables: vars,
+    );
+    final present = apply();
+    if (present && keep) {
+      _journal.add(
+        _OwnerWrite(null, () {
+          if (!apply()) {
+            throw StateError(
+              'Cannot replay list upsert: target no longer exists',
+            );
+          }
+        }),
+      );
+    }
+    return present;
+  }
+
   Future<void> _writeAsync(
     String name,
     JsonObject data,
@@ -455,6 +523,34 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     retry: _retry(retryDelay),
     refetch: autoRefetch,
   );
+
+  /// Stream a registered operation directly from the link without reading or
+  /// writing the cache. Use this when the caller must validate incoming data
+  /// before committing it. The caller owns cancellation and retry.
+  Stream<GraphQLResponse<T>> requestUncached<T>({
+    required String name,
+    required T Function(JsonObject) decoder,
+    JsonObject? variables,
+  }) async* {
+    _live();
+    yield* _link.request(request: _cache.requestFor(name, variables)).map((
+      event,
+    ) {
+      return switch (_response(event)) {
+        GraphQLData(:final data, :final errors, :final extensions) =>
+          GraphQLData(
+            data: decoder(data),
+            errors: errors,
+            extensions: extensions,
+          ),
+        GraphQLError(:final errors, :final extensions) => GraphQLError(
+          errors: errors,
+          extensions: extensions,
+        ),
+        LinkExceptionResponse(:final errors) => LinkExceptionResponse(errors),
+      };
+    });
+  }
 
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
     required rs_runtime.ObservedRefInput ref,
