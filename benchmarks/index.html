@@ -1,0 +1,1091 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="GraphQL codegen for Dart and Flutter">
+      
+      
+      
+      
+        <link rel="prev" href="../custom-scalars/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Benchmarks - Shalom</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../styles/terminal.css">
+    
+      <link rel="stylesheet" href="../styles/benchmarks.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#benchmarks" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Shalom" class="md-header__button md-logo" aria-label="Shalom" data-md-component="logo">
+      
+  <img src="../assets/shalom_logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Shalom
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Benchmarks
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/nrbnlulu/shalom" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nrbnlulu/shalom
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Shalom" class="md-nav__button md-logo" aria-label="Shalom" data-md-component="logo">
+      
+  <img src="../assets/shalom_logo.png" alt="logo">
+
+    </a>
+    Shalom
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/nrbnlulu/shalom" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nrbnlulu/shalom
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../normalized-cache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Normalized Cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../custom-scalars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom Scalars
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#opaque-only-callbacks-versus-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opaque-only callbacks versus #184
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#single-item-delta-versus-readmergewrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-item delta versus read/merge/write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dart-client-ci-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dart client CI measurements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ferry-comparison-in-flutter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ferry comparison in Flutter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Ferry comparison in Flutter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cache-writes-and-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache writes and reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#watchers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#opaque-only-callbacks-versus-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opaque-only callbacks versus #184
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#single-item-delta-versus-readmergewrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-item delta versus read/merge/write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dart-client-ci-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dart client CI measurements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ferry-comparison-in-flutter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ferry comparison in Flutter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Ferry comparison in Flutter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cache-writes-and-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache writes and reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#watchers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="benchmarks">Benchmarks<a class="headerlink" href="#benchmarks" title="Permanent link">&para;</a></h1>
+<h2 id="opaque-only-callbacks-versus-184">Opaque-only callbacks versus #184<a class="headerlink" href="#opaque-only-callbacks-versus-184" title="Permanent link">&para;</a></h2>
+<p><a href="https://github.com/nrbnlulu/shalom/pull/187">#187</a> removed the FRB codec
+cache and uses FFI on native and Dart–JS/Wasm interop in browsers.
+The comparison baseline (#184, <code>83aa632</code>) uses opaque batches on native
+with <code>--batch</code> and the old FRB/serde cache on web. No 50 ms batching or
+dataloader was enabled on either revision.</p>
+<p>Median time from a changed write to the last of ten watchers. Each chart
+starts at zero and uses its own linear scale. Percentages show the change
+from #184 to #187, calculated before rounding the displayed times.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">#187 · Opaque-only</span>
+  <span class="benchmark-baseline">#184 · Baseline</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 200">
+    <figcaption><strong>Native AOT</strong><small>0–200 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+3.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 11.51"><span class="benchmark-label">#187: </span>11.51</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 11.15"><span class="benchmark-label">#184: </span>11.15</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−9.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 173.96"><span class="benchmark-label">#187: </span>173.96</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 192.47"><span class="benchmark-label">#184: </span>192.47</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 2500">
+    <figcaption><strong>Chromium</strong><small>dart2js + Rust Wasm · 0–2,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−68.4%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 50.00"><span class="benchmark-label">#187: </span>50.00</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 158.40"><span class="benchmark-label">#184: </span>158.40</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−75.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 491.55"><span class="benchmark-label">#187: </span>491.55</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2030.45"><span class="benchmark-label">#184: </span>2,030.45</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>Both checkouts built from source with the same stock Dart 3.15.0-118.1.beta,
+release Rust, Linux x64 / Core Ultra 7 255HX, CPUs 0–7. Four fresh processes
+per arm, alternating order. Each write changes the first title in a full
+nested response; every watcher must receive that revision exactly once.
+Native: three warm-ups and ten measured updates per size. Chromium 159:
+three warm-ups and five measured updates per size, same browser benchmark
+source copied into both checkouts. Values are medians of process medians;
+compare within a platform, not across the two different compilers/harnesses.
+At 10,000 items, native p95 longest timer gap was 107.96 ms on #184 and
+94.76 ms on #187 (median of four run-level p95s). No browser timer probe was
+included. These are cache-delivery times, not UI frame times or app input latency.
+The T5HOB burst replay has not been run on this revision.</p>
+<p>From the repository root, build and run the native benchmark:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-j<span class="w"> </span><span class="m">2</span><span class="w"> </span>-p<span class="w"> </span>shalom_ffi
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nv">lib</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$PWD</span><span class="s2">/target/release/libshalom_ffi.so&quot;</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">cd</span><span class="w"> </span>dart/shalom
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>dart<span class="w"> </span>pub<span class="w"> </span>get
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>dart<span class="w"> </span>compile<span class="w"> </span>aot-snapshot<span class="w"> </span>benchmark/opaque_batch.dart<span class="w"> </span>-o<span class="w"> </span>/tmp/cache.aot
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nv">BENCH_ITEMS</span><span class="o">=</span><span class="m">10000</span><span class="w"> </span><span class="nv">BENCH_WATCHERS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="nv">BENCH_SAMPLES</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>dartaotruntime<span class="w"> </span>/tmp/cache.aot<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$lib</span><span class="s2">&quot;</span><span class="w">  </span><span class="c1"># append --batch on #184 only</span>
+</span></code></pre></div>
+<p>For the browser benchmark, build the matching Wasm module with
+<code>task build:web OUTPUT=dart/shalom/benchmark/pkg</code>, then run
+<code>dart test -p chrome benchmark/browser_delivery.dart</code> from <code>dart/shalom</code>.
+The <a href="https://github.com/nrbnlulu/shalom/blob/main/benchmarks/codspeed/opaque_only_comparison.jsonl">raw samples</a>
+include backend selection, per-update delivery times and native timer gaps.</p>
+<h2 id="single-item-delta-versus-readmergewrite">Single-item delta versus read/merge/write<a class="headerlink" href="#single-item-delta-versus-readmergewrite" title="Permanent link">&para;</a></h2>
+<p>Using the native AOT fixture above, append <code>rewrite</code> or <code>delta</code> to the
+<code>dartaotruntime</code> command. Both update the first item's title and wait for the
+last of ten watchers. <code>rewrite</code> reads the cached list, finds the ID, and
+writes the full response; <code>delta</code> passes just the changed item. Both still
+project the full watched list for delivery.</p>
+<p>On one Linux x64 run with 10,000 items and ten measured updates after three
+warm-ups, median delivery was <strong>214 ms</strong> for read/merge/write and <strong>81 ms</strong>
+for the delta. These timings include observer delivery and exclude transport.</p>
+<h2 id="dart-client-ci-measurements">Dart client CI measurements<a class="headerlink" href="#dart-client-ci-measurements" title="Permanent link">&para;</a></h2>
+<p>The <strong>Dart client</strong> CodSpeed job measures elapsed time from a changed write
+through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
+compiles Shalom and the Dart fixture ahead of time, starts a client per size,
+warms it with three writes, then measures ten more. The Python CodSpeed
+fixture times a command and acknowledgment over a pipe to the warm Dart
+process; each watcher must receive the new revision exactly once. Build time,
+client startup, registration, and teardown are excluded.</p>
+<p>The Actions step summary also reports the Dart-side median delivery time and
+the p95 of the longest gap seen by a 1 ms isolate timer during each write.
+These two diagnostics come from Dart itself. They are separate from the
+CodSpeed walltime measurement, which includes the pipe round trip. The Rust
+CPU simulation job continues to measure normalization and reads in isolation.</p>
+<h2 id="ferry-comparison-in-flutter">Ferry comparison in Flutter<a class="headerlink" href="#ferry-comparison-in-flutter" title="Permanent link">&para;</a></h2>
+<p>The <a href="https://github.com/nrbnlulu/shalom/tree/main/benchmarks/ferry_comparison">Flutter harness</a>
+compares Shalom's default native opaque cache after
+<a href="https://github.com/nrbnlulu/shalom/pull/187">#187</a> (<code>b18aa80</code>) with
+<a href="https://github.com/gql-dart/ferry">Ferry</a> (<code>ferry_cache</code> 0.10.1) using its
+default in-memory store and normalization policies. Both run the same query
+against the same Dart maps: a list of items with scalars, a string list and a
+nested owner. This measures the cache APIs; it excludes network, JSON
+parsing, generated models, and widget rebuilds. Compare the results within
+this Flutter release run.</p>
+<h3 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Flutter 3.47.9 / Dart 3.13.7 in Linux x64 release mode (AOT), with release
+  Rust 1.90.0 on an Intel Core Ultra 7 255HX, pinned to CPUs 0–7.</li>
+<li>Four fresh processes per backend for the read/write suite and for each
+  watcher count, alternating backend order. Timings are medians of process
+  medians. <a href="https://github.com/nrbnlulu/shalom/blob/main/benchmarks/ferry_comparison/flutter_linux_release.jsonl">Raw samples</a>
+  give timings in microseconds and RSS deltas in bytes.</li>
+<li>For each cache read/write case: 11 measured samples after three warm-ups
+  at 1,000 and 4,000 items; three samples after one warm-up at 10,000 items.
+  Empty writes use a fresh cache per sample. Identical writes reuse the
+  populated cache; reads repeat the same query. Shalom's periodic eviction
+  is deferred throughout the benchmark so the read/write cases can run
+  without subscribers.</li>
+</ul>
+<h3 id="cache-writes-and-reads">Cache writes and reads<a class="headerlink" href="#cache-writes-and-reads" title="Permanent link">&para;</a></h3>
+<p>Shorter bars mean less time. Each chart has its own scale. Percentages show
+how much lower (−) or higher (+) Shalom's result was relative to Ferry,
+calculated before rounding the displayed values.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 5000">
+    <figcaption><strong>Empty-cache write</strong><small>0–5,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−74.1%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 10.82"><span class="benchmark-label">Shalom: </span>10.82</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 41.70"><span class="benchmark-label">Ferry: </span>41.70</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change">−93.9%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 33.64"><span class="benchmark-label">Shalom: </span>33.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 553.70"><span class="benchmark-label">Ferry: </span>553.70</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−98.0%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 91.83"><span class="benchmark-label">Shalom: </span>91.83</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 4533.48"><span class="benchmark-label">Ferry: </span>4,533.48</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 15000">
+    <figcaption><strong>Identical-data write</strong><small>0–15,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−88.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 9.94"><span class="benchmark-label">Shalom: </span>9.94</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 83.96"><span class="benchmark-label">Ferry: </span>83.96</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change">−96.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 43.26"><span class="benchmark-label">Shalom: </span>43.26</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1355.89"><span class="benchmark-label">Ferry: </span>1,355.89</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−99.1%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 122.64"><span class="benchmark-label">Shalom: </span>122.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 13214.14"><span class="benchmark-label">Ferry: </span>13,214.14</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 100">
+    <figcaption><strong>Populated-cache read</strong><small>0–100 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+296.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.04"><span class="benchmark-label">Shalom: </span>8.04</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2.03"><span class="benchmark-label">Ferry: </span>2.03</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change benchmark-change--higher">+161.9%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 28.66"><span class="benchmark-label">Shalom: </span>28.66</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 10.94"><span class="benchmark-label">Ferry: </span>10.94</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change benchmark-change--higher">+170.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 85.97"><span class="benchmark-label">Shalom: </span>85.97</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.77"><span class="benchmark-label">Ferry: </span>31.77</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>Shalom wrote faster at every size. At 10,000 items, it took about 92 ms to
+populate an empty cache versus 4.53 s for Ferry. Ferry read faster at every
+size, taking about 32 ms at 10,000 items versus 86 ms for Shalom.</p>
+<h3 id="watchers">Watchers<a class="headerlink" href="#watchers" title="Permanent link">&para;</a></h3>
+<p>All watchers subscribe to the same already-cached 200-item query. Subscribe
+time ends when every watcher has received its initial result. The harness
+then waits 200 ms for Ferry's store listeners to attach. Each measured
+write supplies the full payload with a new title on the first item; timing
+ends when the write has completed and every watcher has received that
+title. The changed-write median uses seven samples after three warm-ups.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 500">
+    <figcaption><strong>Initial subscription</strong><small>0–500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−93.4%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.09"><span class="benchmark-label">Shalom: </span>2.09</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.70"><span class="benchmark-label">Ferry: </span>31.70</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−98.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.72"><span class="benchmark-label">Shalom: </span>2.72</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 234.70"><span class="benchmark-label">Ferry: </span>234.70</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.74"><span class="benchmark-label">Shalom: </span>3.74</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 477.86"><span class="benchmark-label">Ferry: </span>477.86</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 1500">
+    <figcaption><strong>Write to last watcher</strong><small>0–1,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−95.7%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.31"><span class="benchmark-label">Shalom: </span>3.31</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 76.53"><span class="benchmark-label">Ferry: </span>76.53</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−99.3%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.33"><span class="benchmark-label">Shalom: </span>3.33</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 449.49"><span class="benchmark-label">Ferry: </span>449.49</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.7%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 4.39"><span class="benchmark-label">Shalom: </span>4.39</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1291.49"><span class="benchmark-label">Ferry: </span>1,291.49</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 4000">
+    <figcaption><strong>Process RSS growth</strong><small>0–4,000 MiB</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−98.3%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 462.9"><span class="benchmark-label">Ferry: </span>462.9</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−99.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1999.0"><span class="benchmark-label">Ferry: </span>1,999.0</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.0"><span class="benchmark-label">Shalom: </span>8.0</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 3919.8"><span class="benchmark-label">Ferry: </span>3,919.8</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>RSS growth is the change in process RSS from before subscribing to after the
+measured writes. Both points include the populated cache. This measurement
+includes Flutter, the Dart and Rust heaps, and allocator behavior; it does not
+isolate retained cache size.</p>
+<h3 id="reproducing">Reproducing<a class="headerlink" href="#reproducing" title="Permanent link">&para;</a></h3>
+<p>From <code>benchmarks/ferry_comparison</code>, with the Flutter Linux desktop toolchain
+and a desktop display session:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">runner</span><span class="o">=</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>flutter<span class="w"> </span>create<span class="w"> </span>--platforms<span class="o">=</span>linux<span class="w"> </span>--project-name<span class="w"> </span>ferry_comparison<span class="w"> </span>--no-pub<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$runner</span><span class="s2">&quot;</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>cp<span class="w"> </span>-R<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$runner</span><span class="s2">/linux&quot;</span><span class="w"> </span>.
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>flutter<span class="w"> </span>pub<span class="w"> </span>get<span class="w"> </span>--enforce-lockfile
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nv">CARGO_BUILD_JOBS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span>flutter<span class="w"> </span>build<span class="w"> </span>linux<span class="w"> </span>--release<span class="w"> </span>--no-pub
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="nv">bench</span><span class="o">=</span>build/linux/x64/release/bundle/ferry_comparison
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>ferry<span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>shalom<span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>ferry<span class="w"> </span><span class="nv">BENCH_SIZES</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>shalom<span class="w"> </span><span class="nv">BENCH_SIZES</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span></code></pre></div>
+<p>The native asset hook builds and bundles Shalom. Each process prints one
+JSON record. <code>BENCH_SIZES</code> defaults to <code>1000,4000,10000</code> and <code>BENCH_SUBS</code> to
+<code>10,50,100</code>; an empty value skips that suite. To reproduce the aggregation,
+repeat each pair four times with alternating backend order, running each
+watcher count in its own pair. Use <code>taskset -c 0-7</code> before the executable to
+match the reported CPU affinity.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../custom-scalars/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Custom Scalars">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Custom Scalars
+              </div>
+            </div>
+          </a>
+        
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+        <script src="../scripts/cursor.js"></script>
+      
+    
+  </body>
+</html>
