@@ -1,3 +1,12 @@
+## 0.1.12
+
+- Use opaque Dart cache values on native and web, removing the Flutter Rust Bridge codec cache and reducing cache-update and observer-delivery overhead.
+- Add atomic entity upserts with addressed reference-list updates, including aliased list targets, nested observer dependencies, and optimistic rollback replay.
+- Generate addressed list snapshots for `@updateable` queries and fragment helpers for applying entity/list updates without refetching.
+- Add streaming of registered operations without cache writes.
+- Custom links and transports now exchange Dart response maps rather than encoded bridge response values. Regenerate generated Dart code when upgrading.
+- Require Dart 3.13 or newer and update the Rust dependencies to `shalom_runtime` 0.1.10 and `shalom_core` 0.1.6. Rebuild the WebAssembly module for web apps.
+
 ## 0.1.11
 
 - Support Dart and Flutter web apps with the Shalom runtime compiled to WebAssembly. See the [web setup guide](https://nrbnlulu.github.io/shalom/installation/#web-setup) for building and hosting the browser module.

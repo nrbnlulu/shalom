@@ -10,7 +10,7 @@ repository = "https://github.com/nrbnlulu/shalom"
 name = "shalom_runtime"
 
 [dependencies]
-shalom_core = { version = "0.1.5", path = "../shalom_core" }
+shalom_core = { version = "0.1.6", path = "../shalom_core" }
 simple_logger = {workspace = true}
 log = {workspace = true}
 serde = {workspace = true}
