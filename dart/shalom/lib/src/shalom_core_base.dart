@@ -116,6 +116,29 @@ class ShalomListRef<T> extends UnmodifiableListView<T> {
        super(List<T>.unmodifiable(items));
 }
 
+/// What a list footer needs to know about an observed `@connection` query.
+class ConnectionPaging {
+  /// The server has pages after the loaded ones.
+  final bool hasNextPage;
+  final bool isLoadingNextPage;
+
+  /// The failed response of the last next-page request, a [GraphQLError] or
+  /// a [LinkExceptionResponse]. The loaded items stay available. Cleared by
+  /// the next attempt.
+  final Object? nextPageError;
+
+  /// Requests the next page. Does nothing while a page is loading or when
+  /// there is none.
+  final void Function() loadNextPage;
+
+  const ConnectionPaging({
+    required this.hasNextPage,
+    required this.isLoadingNextPage,
+    required this.nextPageError,
+    required this.loadNextPage,
+  });
+}
+
 /// Marker for operation/fragment data types that can be safely observed
 /// through a long-lived reactive [Stream] subscription ([ShalomRuntimeClient.request],
 /// [ShalomRuntimeClient.subscribeToFragment]).

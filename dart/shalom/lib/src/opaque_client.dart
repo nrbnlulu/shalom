@@ -88,6 +88,8 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   int _generation = 0;
   final _readWork = Stopwatch();
   Future<void>? _readBreak;
+  final _connections = <String, ConnectionField?>{};
+  final _nextPages = <String, Future<GraphQLResponse<bool>>>{};
 
   ShalomRuntimeClient._(this._handle, this._link, this._library, this._config) {
     _cache = _open();
@@ -131,6 +133,33 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
 
   void _live() {
     if (_disposed) throw StateError('Client has been disposed');
+  }
+
+  ConnectionField? _connection(String name) {
+    _live();
+    return _connections.containsKey(name)
+        ? _connections[name]
+        : _connections[name] = _cache.connectionField(name);
+  }
+
+  /// The variables that identify the list of a `@connection` query. Shalom
+  /// supplies its `after` variable: an observed list starts at the first
+  /// page and grows through [fetchNextPage].
+  JsonObject? _listVars(String name, JsonObject? vars, {bool strict = true}) {
+    final after = _connection(name)?.after;
+    if (after == null || vars == null || !vars.containsKey(after)) return vars;
+    if (strict && vars[after] != null) {
+      throw ArgumentError.value(
+        vars[after],
+        after,
+        'Shalom sets the cursor of a @connection query. Use fetchNextPage '
+        'to load the page after the loaded ones',
+      );
+    }
+    return {
+      for (final entry in vars.entries)
+        if (entry.key != after) entry.key: entry.value,
+    };
   }
 
   void _record(void Function() change, [BigInt? optimistic]) {
@@ -318,6 +347,182 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     return present;
   }
 
+  /// Insert [edge] into the loaded list of the `@connection` query [name]
+  /// identified by [variables], without a request. [edge] is one item of the
+  /// selected `edges`, complete with its `node`. A new edge goes to the start
+  /// of the list, or to its end with [atEnd]. If the node is already listed,
+  /// its edge is updated where it is.
+  ///
+  /// Returns false, writing nothing, when the list is not loaded. Throws a
+  /// [FormatException] if [edge] lacks a selected non-null field.
+  bool insertJsonConnectionEdge({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) {
+    _live();
+    final keep = _journal.isNotEmpty;
+    final payload = keep ? _copy(edge) : edge;
+    final list = _listVars(name, variables);
+    final vars = keep && list != null ? _copy(list) : list;
+    bool apply() {
+      try {
+        return _cache.insertConnectionEdge(
+          name,
+          payload,
+          variables: vars,
+          atEnd: atEnd,
+        );
+      } on FormatException catch (error) {
+        if (!error.message.contains('observed fragment ref')) rethrow;
+        return _cache.insertConnectionEdge(
+          name,
+          _copy(_resolve(payload, {}, 0) as JsonObject),
+          variables: vars,
+          atEnd: atEnd,
+        );
+      }
+    }
+
+    final present = apply();
+    if (present && keep) {
+      _journal.add(
+        _OwnerWrite(null, () {
+          if (!apply()) {
+            throw StateError(
+              'Cannot replay edge insert: connection no longer exists',
+            );
+          }
+        }),
+      );
+    }
+    return present;
+  }
+
+  /// Remove the edge of the node with [id] from the loaded list of the
+  /// `@connection` query [name] identified by [variables]. The entity stays
+  /// in the cache and in every other list. Use [delete] to remove it from
+  /// all of them. Returns false if the node is not listed.
+  bool removeConnectionNode({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) {
+    final vars = _listVars(name, variables);
+    var removed = false;
+    _record(
+      () => removed = _cache.removeConnectionNode(name, id, variables: vars),
+    );
+    return removed;
+  }
+
+  /// Request the page after the last loaded one of the `@connection` query
+  /// [name] and merge it into its list. Observers of the query then receive
+  /// the grown list. [variables] are those of the observed query.
+  ///
+  /// Completes with `true` once the response is written, and with `false`,
+  /// sending nothing, when the list is not loaded or has no next page. A
+  /// failed request completes with [GraphQLError] or [LinkExceptionResponse]
+  /// and leaves the loaded list as it is. Concurrent calls for the same list
+  /// share one request. A page that arrives after the list was replaced
+  /// (its cursor is no longer the end of the list) is dropped.
+  Future<GraphQLResponse<bool>> fetchNextPage({
+    required String name,
+    ShalomJsonValue? variables,
+    JsonObject? jsonVariables,
+  }) {
+    _live();
+    final connection = _connection(name);
+    if (connection == null) {
+      throw ArgumentError.value(name, 'name', 'Not a @connection query');
+    }
+    final vars = _listVars(name, _requestVars(variables, jsonVariables));
+    final key = jsonEncode([name, vars]);
+    return _nextPages[key] ??= _fetchNextPage(name, vars, connection)
+        // A block body: returning the removed future would make it wait on itself.
+        .whenComplete(() {
+          _nextPages.remove(key);
+        });
+  }
+
+  Future<GraphQLResponse<bool>> _fetchNextPage(
+    String name,
+    JsonObject? vars,
+    ConnectionField connection,
+  ) async {
+    final (:field, :after, first: _) = connection;
+    final pageInfo = _cache.connectionPageInfo(name, variables: vars);
+    final cursor = pageInfo?['endCursor'];
+    if (cursor == null || pageInfo?['hasNextPage'] != true) {
+      return const GraphQLData(data: false);
+    }
+    final pageVars = <String, dynamic>{...?vars, after: cursor};
+    final generation = _generation;
+    bool current() => !_disposed && generation == _generation;
+    const closed = LinkExceptionResponse<bool>([
+      ShalomTransportException(
+        message: 'Client closed during page request',
+        code: 'CLIENT_CLOSED',
+      ),
+    ]);
+    final iterator = StreamIterator(
+      _link.request(request: _cache.requestFor(name, pageVars)),
+    );
+    Future<void> stop() => iterator.cancel();
+    _mutations.add(stop);
+    final GraphQLResponse<JsonObject> response;
+    try {
+      final received = await iterator.moveNext();
+      if (!current()) return closed;
+      if (!received) {
+        return const LinkExceptionResponse([
+          ShalomTransportException(
+            message: 'Empty page response',
+            code: 'EMPTY_RESPONSE',
+          ),
+        ]);
+      }
+      response = _response(iterator.current);
+    } catch (e) {
+      return LinkExceptionResponse([e is Exception ? e : Exception('$e')]);
+    } finally {
+      _mutations.remove(stop);
+      // A slow transport close must not hold up an already received reply.
+      iterator.cancel().ignore();
+    }
+    if (!current()) return closed;
+    switch (response) {
+      case GraphQLData(:final data, :final errors, :final extensions):
+        if (data[field] == null) {
+          return GraphQLError(
+            errors:
+                errors ??
+                [
+                  {'message': 'The page of $field is null'},
+                ],
+            extensions: extensions,
+          );
+        }
+        try {
+          await _writeAsync(name, data, pageVars, current: current);
+        } catch (e) {
+          return LinkExceptionResponse([
+            ShalomTransportException(
+              message: '$e',
+              code: 'NORMALIZATION_ERROR',
+            ),
+          ]);
+        }
+        if (!current()) return closed;
+        return GraphQLData(data: true, errors: errors, extensions: extensions);
+      case GraphQLError(:final errors, :final extensions):
+        return GraphQLError(errors: errors, extensions: extensions);
+      case LinkExceptionResponse(:final errors):
+        return LinkExceptionResponse(errors);
+    }
+  }
+
   Future<void> _writeAsync(
     String name,
     JsonObject data,
@@ -451,12 +656,20 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     required String name,
     ShalomJsonValue? variables,
   }) async {
-    final provided = _vars(variables);
+    final provided = _listVars(name, _vars(variables), strict: false);
     final vars = provided != null && provided.isNotEmpty ? provided : null;
+    // Every page size of a connection reads the same list.
+    final pageSize = _connection(name)?.first;
+    JsonObject? list(JsonObject? vars) =>
+        pageSize == null || vars == null || !vars.containsKey(pageSize)
+        ? vars
+        : ({...vars}..remove(pageSize));
     final sets = <String, JsonObject?>{jsonEncode(vars): vars};
     for (final observer in _observers.values.toList()) {
       if (observer.anchor != null || observer.name != name) continue;
-      if (vars != null && !_sameVars(vars, observer.variables)) continue;
+      if (vars != null && !_sameVars(list(vars)!, list(observer.variables))) {
+        continue;
+      }
       sets[jsonEncode(observer.variables)] = observer.variables;
       observer.refetch?.call();
     }
@@ -514,15 +727,27 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     rs_runtime.ExecutionPolicyInput executionPolicy = .networkFirst,
     RetryDelay retryDelay = const RetryDelay.inherit(),
     Duration? autoRefetch,
-  }) => _observeOwner(
-    name,
-    _requestVars(variables, jsonVariables),
-    null,
-    jsonDecoder ?? (data) => decoder(shalomJsonValue(data)),
-    cacheFirst: executionPolicy == .cacheFirst,
-    retry: _retry(retryDelay),
-    refetch: autoRefetch,
-  );
+  }) {
+    var vars = _requestVars(variables, jsonVariables);
+    try {
+      vars = _listVars(name, vars);
+    } on ArgumentError catch (error, stack) {
+      return Stream.error(error, stack);
+    } on FormatException {
+      // An unregistered operation is reported to the listener, as before.
+    } on StateError {
+      // So is a closed client.
+    }
+    return _observeOwner(
+      name,
+      vars,
+      null,
+      jsonDecoder ?? (data) => decoder(shalomJsonValue(data)),
+      cacheFirst: executionPolicy == .cacheFirst,
+      retry: _retry(retryDelay),
+      refetch: autoRefetch,
+    );
+  }
 
   /// Stream a registered operation directly from the link without reading or
   /// writing the cache. Use this when the caller must validate incoming data
@@ -943,6 +1168,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
 
   Future<void> _invalidate() {
     _generation++;
+    _connections.clear();
     final pending = [
       for (final observer in _observers.values.toList()) observer.cancel(),
       for (final cancel in _mutations.toList()) cancel(),

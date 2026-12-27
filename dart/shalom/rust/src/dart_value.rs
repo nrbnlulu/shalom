@@ -47,6 +47,7 @@ pub(super) struct Counts {
 pub(super) struct Leaf {
     handle: Dart_PersistentHandle,
     equal: extern "C" fn(Handle, isize, Handle, isize) -> bool,
+    literal: extern "C" fn(*const u8, usize) -> Handle,
     counts: Rc<Counts>,
 }
 impl Leaf {
@@ -91,6 +92,15 @@ impl ShalomCacheValue for Scalar {
             _ => None,
         }
     }
+    fn equals_json(&self, value: &Value) -> bool {
+        match self {
+            Self::Native(native) => native == value,
+            Self::Dart(leaf, slot) => serde_json::to_vec(value)
+                .ok()
+                .and_then(|json| checked((leaf.literal)(json.as_ptr(), json.len())).ok())
+                .is_some_and(|other| (leaf.equal)(leaf.local(), *slot, other, -1)),
+        }
+    }
 }
 pub(super) struct Scope<'a> {
     api: &'a Callbacks,
@@ -123,6 +133,7 @@ impl<'a> Scope<'a> {
         Ok(Rc::new(Leaf {
             handle,
             equal: self.api.equal,
+            literal: self.api.literal,
             counts,
         }))
     }

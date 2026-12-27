@@ -24,6 +24,28 @@ class CacheProxy {
     required JsonObject item,
   }) => _client.upsertJsonListItem(target: target, item: item);
 
+  /// Insert [edge] into the loaded list of a `@connection` query, see
+  /// [ShalomRuntimeClient.insertJsonConnectionEdge].
+  bool insertJsonConnectionEdge({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) => _client.insertJsonConnectionEdge(
+    name: name,
+    variables: variables,
+    edge: edge,
+    atEnd: atEnd,
+  );
+
+  /// Remove the edge of the node with [id] from the loaded list of a
+  /// `@connection` query, see [ShalomRuntimeClient.removeConnectionNode].
+  bool removeConnectionNode({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) => _client.removeConnectionNode(name: name, variables: variables, id: id);
+
   /// Read the current cache for operation [name].
   ///
   /// Returns `null` when the data is absent or incomplete (missing refs).

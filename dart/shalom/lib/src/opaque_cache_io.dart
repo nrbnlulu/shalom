@@ -83,7 +83,9 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
   @override
   Object? call(String text, String op, Object? data, {int? start}) {
     final PackedCacheInput? input;
-    if (op == 'upsertListItem' || (op == 'write' && (start ?? -1) <= 0)) {
+    if (op == 'upsertListItem' ||
+        op == 'insertEdge' ||
+        (op == 'write' && (start ?? -1) <= 0)) {
       input = data is PackedCacheInput
           ? data
           : PackedCacheInput(data as JsonObject, staged: false);
@@ -108,7 +110,10 @@ class NativeCacheBridge implements CacheBridge, Finalizable {
         input == null ? null : [input.chunks, input.containers],
         Pointer.fromFunction<_Reply>(_decodeReply),
       );
-      if ((op == 'read' || op == 'partial' || op == 'entry') &&
+      if ((op == 'read' ||
+              op == 'partial' ||
+              op == 'entry' ||
+              op == 'pageInfo') &&
           (raw == null || raw is JsonObject)) {
         return raw;
       }

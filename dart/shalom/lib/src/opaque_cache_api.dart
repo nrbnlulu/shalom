@@ -14,6 +14,10 @@ typedef NetworkDelivery = ({
   JsonObject? extensions,
 });
 
+/// [field] is the response name of a query's `@connection` field. [after]
+/// and [first] are the variables bound to its pagination arguments.
+typedef ConnectionField = ({String field, String after, String? first});
+
 /// Operations performed on the isolate that owns the retained values.
 abstract interface class OpaqueCacheApi {
   JsonObject? read(
@@ -50,6 +54,19 @@ abstract interface class OpaqueCacheApi {
     String? parentId,
     JsonObject? variables,
   });
+
+  /// The `@connection` field of [name], or null for any other operation.
+  ConnectionField? connectionField(String name);
+
+  /// The stored `pageInfo` of a connection, null until it is loaded.
+  JsonObject? connectionPageInfo(String name, {JsonObject? variables});
+  bool insertConnectionEdge(
+    String name,
+    JsonObject edge, {
+    JsonObject? variables,
+    bool atEnd = false,
+  });
+  bool removeConnectionNode(String name, String id, {JsonObject? variables});
   bool evict(String name, {JsonObject? variables});
   int collectGarbage();
   void checkpoint(int action);

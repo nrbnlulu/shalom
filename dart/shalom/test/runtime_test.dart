@@ -8,6 +8,7 @@ import 'package:shalom/src/rust/api/ws.dart' as rs_ws;
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
+part 'connection_cases.dart';
 part 'opaque_observer_cases.dart';
 
 JsonObject _json(ShalomJsonValue value) => value.toJsonValue() as JsonObject;
@@ -236,6 +237,7 @@ ShalomRuntimeClient _makeClient(List<GraphQLResponse<JsonObject>> responses) {
 
 void main() {
   opaqueObserverCases();
+  connectionCases();
   tearDownAll(RustLib.dispose);
   setUpAll(() async {
     await ShalomRuntimeClient.initFlutterRustBridge(
