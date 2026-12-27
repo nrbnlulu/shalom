@@ -26,7 +26,7 @@ use crate::read::CacheReader;
 use crate::sansio_protocols::{
     GraphQLLink, GraphQLResponse, OperationType as LinkOperationType, Request,
 };
-use crate::selection::{field_cache_key, field_path_segment, resolve_object_selections};
+use crate::selection::{resolve_object_selections, selection_cache_key};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -1293,10 +1293,8 @@ impl ShalomRuntime {
                         if field_name == "__typename" {
                             continue;
                         }
-                        let cache_key =
-                            field_cache_key(field_name, &selection.arguments, vars.as_ref());
-                        let field_segment =
-                            field_path_segment(field_name, &selection.arguments, vars.as_ref());
+                        let cache_key = selection_cache_key(selection, vars.as_ref());
+                        let field_segment = cache_key.clone();
                         if record.remove(&cache_key).is_some() {
                             changed.insert(format!("{root_key}.{field_segment}"));
                         }

@@ -65,6 +65,16 @@ pub fn parse_schema(schema: &str) -> anyhow::Result<SharedSchemaContext> {
     } else {
         format!("{schema}\ndirective @updateable on QUERY\n")
     };
+    // A schema that declares its own `@connection` keeps it: its operations
+    // are sent as written and Shalom's pagination is not available.
+    let schema = if schema.contains("directive @connection") {
+        schema
+    } else {
+        format!(
+            "{schema}\n\"{}\"\ndirective @connection on FIELD\n",
+            crate::operation::parse::CONNECTION_DIRECTIVE_MARKER
+        )
+    };
     schema::resolver::resolve(&schema)
 }
 

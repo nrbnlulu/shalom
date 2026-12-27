@@ -16,7 +16,7 @@ use crate::schema::types::{
     EnumType, GraphQLAny, InputFieldDefinition, ScalarType, SchemaFieldCommon,
 };
 
-use super::context::{OperationContext, SharedOpCtx};
+use super::context::{OperationConnection, OperationContext, SharedOpCtx};
 use super::types::{
     EnumSelection, FieldSelection, InterfaceSelection, OperationType, ScalarSelection,
     SharedEnumSelection, SharedInterfaceSelection, SharedObjectSelection, SharedScalarSelection,
@@ -170,7 +170,7 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
                 description,
             };
 
-            let field_selection = parse_field_selection_set(
+            let mut field_selection = parse_field_selection_set(
                 ctx,
                 &field_path,
                 global_ctx,
@@ -179,6 +179,8 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
                 f_type,
                 args,
             );
+            field_selection.connection =
+                has_connection_directive(&global_ctx.schema_ctx.schema, field);
             if let Some(on_condition) = &on_condition {
                 obj_like
                     .type_cond_selections
@@ -699,6 +701,290 @@ pub(crate) fn strip_directive_from_spreads_recursive(
     }
 }
 
+const CONNECTION_DIRECTIVE: &str = "connection";
+/// Description of the directive definition that Shalom adds to a schema.
+pub(crate) const CONNECTION_DIRECTIVE_MARKER: &str = "Shalom client-side pagination";
+
+/// Whether `@connection` in this schema is the directive Shalom injected.
+fn client_connection(schema: &Schema) -> bool {
+    schema
+        .directive_definitions
+        .get(CONNECTION_DIRECTIVE)
+        .and_then(|definition| definition.description.as_ref())
+        .is_some_and(|description| description.as_str() == CONNECTION_DIRECTIVE_MARKER)
+}
+
+fn has_connection_directive(schema: &Schema, field: &apollo_executable::Field) -> bool {
+    field
+        .directives
+        .iter()
+        .any(|d| d.name.as_str() == CONNECTION_DIRECTIVE)
+        && client_connection(schema)
+}
+
+pub(crate) fn selection_set_uses_connection(
+    schema: &Schema,
+    selection_set: &apollo_executable::SelectionSet,
+) -> bool {
+    selection_set
+        .selections
+        .iter()
+        .any(|selection| match selection {
+            apollo_executable::Selection::Field(field) => {
+                has_connection_directive(schema, field)
+                    || selection_set_uses_connection(schema, &field.selection_set)
+            }
+            apollo_executable::Selection::InlineFragment(inline) => {
+                selection_set_uses_connection(schema, &inline.selection_set)
+            }
+            apollo_executable::Selection::FragmentSpread(_) => false,
+        })
+}
+
+/// `@connection` is supported on one root field of a query, with the Relay
+/// shape the runtime merges: `edges { node }` and `pageInfo { hasNextPage endCursor }`.
+fn validate_connection_fields(
+    schema: &Schema,
+    op: &apollo_executable::Operation,
+) -> anyhow::Result<Option<OperationConnection>> {
+    const PLACEMENT: &str = "@connection is only supported on a root field of a query";
+    let mut found = None;
+    for selection in &op.selection_set.selections {
+        match selection {
+            apollo_executable::Selection::Field(field)
+                if has_connection_directive(schema, field) =>
+            {
+                anyhow::ensure!(
+                    op.operation_type == ApolloOperationType::Query,
+                    "{PLACEMENT}"
+                );
+                anyhow::ensure!(
+                    found.is_none(),
+                    "only one @connection field per operation is supported"
+                );
+                anyhow::ensure!(
+                    !selection_set_uses_connection(schema, &field.selection_set),
+                    "{PLACEMENT}"
+                );
+                let connection = validate_connection_field(schema, field)?;
+                let after = connection.after_variable.as_str();
+                // Shalom sends this variable itself: absent for the first
+                // page, the stored end cursor for the next one.
+                anyhow::ensure!(
+                    op.variables.iter().any(|variable| {
+                        variable.name.as_str() == after
+                            && !variable.ty.is_non_null()
+                            && variable.default_value.is_none()
+                    }),
+                    "@connection requires `${after}` to be nullable and to have no default value"
+                );
+                anyhow::ensure!(
+                    variable_uses(&op.selection_set, after) == 1,
+                    "@connection sets `${after}`, so it cannot be used anywhere else in the operation"
+                );
+                found = Some(connection);
+            }
+            apollo_executable::Selection::Field(field) => {
+                anyhow::ensure!(
+                    !selection_set_uses_connection(schema, &field.selection_set),
+                    "{PLACEMENT}"
+                );
+            }
+            apollo_executable::Selection::InlineFragment(inline) => {
+                anyhow::ensure!(
+                    !selection_set_uses_connection(schema, &inline.selection_set),
+                    "{PLACEMENT}"
+                );
+            }
+            apollo_executable::Selection::FragmentSpread(_) => {}
+        }
+    }
+    Ok(found)
+}
+
+fn value_uses(value: &apollo_executable::Value, variable: &str) -> usize {
+    match value {
+        apollo_executable::Value::Variable(name) => usize::from(name.as_str() == variable),
+        apollo_executable::Value::List(items) => {
+            items.iter().map(|item| value_uses(item, variable)).sum()
+        }
+        apollo_executable::Value::Object(fields) => fields
+            .iter()
+            .map(|(_, value)| value_uses(value, variable))
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// How often the operation's own selections pass `variable`.
+fn variable_uses(selection_set: &apollo_executable::SelectionSet, variable: &str) -> usize {
+    let arguments = |arguments: &[Node<apollo_compiler::ast::Argument>]| -> usize {
+        arguments
+            .iter()
+            .map(|argument| value_uses(&argument.value, variable))
+            .sum()
+    };
+    let directives = |directives: &apollo_executable::DirectiveList| -> usize {
+        directives
+            .iter()
+            .map(|directive| arguments(&directive.arguments))
+            .sum()
+    };
+    selection_set
+        .selections
+        .iter()
+        .map(|selection| match selection {
+            apollo_executable::Selection::Field(field) => {
+                arguments(&field.arguments)
+                    + directives(&field.directives)
+                    + variable_uses(&field.selection_set, variable)
+            }
+            apollo_executable::Selection::InlineFragment(inline) => {
+                directives(&inline.directives) + variable_uses(&inline.selection_set, variable)
+            }
+            apollo_executable::Selection::FragmentSpread(spread) => directives(&spread.directives),
+        })
+        .sum()
+}
+
+/// The operation variable passed directly as an argument of `field`.
+fn argument_variable(field: &apollo_executable::Field, argument: &str) -> Option<String> {
+    field
+        .arguments
+        .iter()
+        .find_map(|passed| match passed.value.as_ref() {
+            apollo_executable::Value::Variable(variable) if passed.name.as_str() == argument => {
+                Some(variable.to_string())
+            }
+            _ => None,
+        })
+}
+
+fn validate_connection_field(
+    schema: &Schema,
+    field: &apollo_executable::Field,
+) -> anyhow::Result<OperationConnection> {
+    let name = field.response_key();
+    let object = |ty: &FieldTypeOrig| match schema.types.get(ty.inner_named_type()) {
+        Some(apollo_compiler::schema::ExtendedType::Object(object)) => Some(object.clone()),
+        _ => None,
+    };
+    // An object with an `id` is normalized as an entity. A connection and its
+    // edges are positions in one list, stored inside their parent.
+    let embedded =
+        |ty: &FieldTypeOrig| object(ty).is_some_and(|object| !object.fields.contains_key("id"));
+    anyhow::ensure!(
+        !field.ty().is_list() && embedded(field.ty()),
+        "@connection on `{name}` requires an object type without an `id` field"
+    );
+    for argument in &field.arguments {
+        anyhow::ensure!(
+            !matches!(argument.name.as_str(), "last" | "before"),
+            "@connection on `{name}` supports forward pagination only (`first`/`after`)"
+        );
+    }
+    let after = argument_variable(field, "after").ok_or_else(|| {
+        anyhow::anyhow!(
+            "@connection on `{name}` requires `after` to be bound to an operation variable"
+        )
+    })?;
+    // The merge addresses these fields by their schema names.
+    let direct = |parent: &str,
+                  set: &apollo_executable::SelectionSet,
+                  child: &str|
+     -> anyhow::Result<Node<apollo_executable::Field>> {
+        let mut found = None;
+        for selection in &set.selections {
+            let apollo_executable::Selection::Field(selected) = selection else {
+                anyhow::bail!(
+                    "@connection on `{name}` requires `{parent}` to select its fields directly, without fragments"
+                );
+            };
+            if selected.name.as_str() == child {
+                anyhow::ensure!(
+                    selected.alias.is_none() && selected.arguments.is_empty(),
+                    "@connection on `{name}` does not support an alias or arguments on `{child}`"
+                );
+                found = Some(selected.clone());
+            }
+        }
+        found.ok_or_else(|| {
+            anyhow::anyhow!("@connection on `{name}` requires `{parent}` to select `{child}`")
+        })
+    };
+    let edges = direct(name.as_str(), &field.selection_set, "edges")?;
+    anyhow::ensure!(
+        edges.ty().is_list() && !edges.ty().item_type().is_list() && embedded(edges.ty()),
+        "@connection on `{name}` requires `edges` to be a list of objects without an `id` field"
+    );
+    let node = direct("edges", &edges.selection_set, "node")?;
+    // Edges are told apart by the entity their node refers to.
+    let identified = object(node.ty())
+        .and_then(|node| node.fields.get("id").map(|id| id.ty.is_non_null()))
+        .unwrap_or(false);
+    anyhow::ensure!(
+        !node.ty().is_list() && identified,
+        "@connection on `{name}` requires `node` to be an object type with a non-null `id` field"
+    );
+    // The merged value is compared as a whole, which only sees scalars and
+    // the identity of a node.
+    let leaves_except = |set: &apollo_executable::SelectionSet, nested: &[&str]| {
+        set.selections.iter().all(|selection| match selection {
+            apollo_executable::Selection::Field(selected) => {
+                nested.contains(&selected.name.as_str())
+                    || selected.selection_set.selections.is_empty()
+            }
+            _ => false,
+        })
+    };
+    let page_info = direct(name.as_str(), &field.selection_set, "pageInfo")?;
+    anyhow::ensure!(
+        leaves_except(&field.selection_set, &["edges", "pageInfo"])
+            && leaves_except(&edges.selection_set, &["node"])
+            && leaves_except(&page_info.selection_set, &[]),
+        "@connection on `{name}` supports object selections only for `edges`, `node` and `pageInfo`"
+    );
+    anyhow::ensure!(
+        !page_info.ty().is_list() && embedded(page_info.ty()),
+        "@connection on `{name}` requires `pageInfo` to be an object type without an `id` field"
+    );
+    direct("pageInfo", &page_info.selection_set, "hasNextPage")?;
+    direct("pageInfo", &page_info.selection_set, "endCursor")?;
+    Ok(OperationConnection {
+        field: name.to_string(),
+        after_variable: after,
+        first_variable: argument_variable(field, "first"),
+        nullable: !field.ty().is_non_null(),
+        page_info_nullable: !page_info.ty().is_non_null(),
+    })
+}
+
+/// Recursively strips a client-only field directive from the network document.
+pub(crate) fn strip_directive_from_fields_recursive(
+    selection_set: &mut apollo_executable::SelectionSet,
+    directive_name: &str,
+) {
+    for selection in selection_set.selections.iter_mut() {
+        match selection {
+            apollo_executable::Selection::Field(field) => {
+                let field_mut = field.make_mut();
+                field_mut
+                    .directives
+                    .0
+                    .retain(|d| d.name.as_str() != directive_name);
+                strip_directive_from_fields_recursive(&mut field_mut.selection_set, directive_name);
+            }
+            apollo_executable::Selection::InlineFragment(inline_fragment) => {
+                strip_directive_from_fields_recursive(
+                    &mut inline_fragment.make_mut().selection_set,
+                    directive_name,
+                );
+            }
+            apollo_executable::Selection::FragmentSpread(_) => {}
+        }
+    }
+}
+
 fn parse_operation(
     global_ctx: &SharedShalomGlobalContext,
     mut op: Node<apollo_compiler::executable::Operation>,
@@ -707,6 +993,12 @@ fn parse_operation(
     fragment_sdls: Vec<String>,
 ) -> anyhow::Result<SharedOpCtx> {
     let schema = &global_ctx.schema_ctx.schema;
+    let uses_connection = selection_set_uses_connection(schema, &op.selection_set);
+    let connection = if uses_connection {
+        validate_connection_fields(schema, &op)?
+    } else {
+        None
+    };
     let observe = has_observe_directive(&op.directives);
     let updateable = op
         .directives
@@ -730,6 +1022,12 @@ fn parse_operation(
     let mut network_op = op.clone();
     let network_op_mut = network_op.make_mut();
     strip_directive_from_spreads_recursive(&mut network_op_mut.selection_set, "unwrap");
+    if uses_connection {
+        strip_directive_from_fields_recursive(
+            &mut network_op_mut.selection_set,
+            CONNECTION_DIRECTIVE,
+        );
+    }
     let network_sdl = network_op.to_string();
     let op_sdl = op.to_string();
 
@@ -748,6 +1046,7 @@ fn parse_operation(
         observe,
     );
     ctx.updateable = updateable;
+    ctx.connection = connection;
     for variable in op.variables.iter() {
         let name = variable.name.to_string();
         let raw_type = (*variable.ty).clone();

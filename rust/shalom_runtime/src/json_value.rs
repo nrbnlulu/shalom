@@ -21,6 +21,11 @@ pub trait ShalomCacheValue: Debug + Clone + PartialEq {
     fn same_list_item(&self, other: &Self) -> bool {
         self == other
     }
+    /// Whether this stored scalar is the given JSON value. A host whose
+    /// retained scalars are opaque to Rust compares on its own side.
+    fn equals_json(&self, value: &Value) -> bool {
+        *self == Self::from_json(value.clone())
+    }
 }
 
 impl ShalomCacheValue for Value {

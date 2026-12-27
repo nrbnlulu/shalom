@@ -12,8 +12,7 @@ use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
 use crate::json_value::{JsonOutput, SerdeOutput, ShalomCacheValue};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
-    SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
-    resolve_object_selections,
+    SelectionPlans, resolve_multitype_selections, resolve_object_selections, selection_cache_key,
 };
 
 #[derive(Debug, Clone)]
@@ -94,9 +93,8 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         for selection in selections {
             let response_name = selection.self_selection_name().clone();
             let field_name = selection.schema_field_name();
-            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(field_name, &selection.arguments, self.variables);
+            let cache_key = selection_cache_key(&selection, self.variables);
+            let field_segment = cache_key.clone();
             let field_ref_key = format!("{}.{}", root_key, field_segment);
             let cached_value = root_record.and_then(|record| record.get(&cache_key));
 
@@ -295,9 +293,8 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         for selection in &plan.fields {
             let response_name = selection.self_selection_name().clone();
             let field_name = selection.schema_field_name();
-            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(field_name, &selection.arguments, self.variables);
+            let cache_key = selection_cache_key(selection, self.variables);
+            let field_segment = cache_key.clone();
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = record.get(&cache_key);
 
@@ -467,9 +464,8 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         for selection in selections {
             let response_name = selection.self_selection_name().clone();
             let field_name = selection.schema_field_name();
-            let cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(field_name, &selection.arguments, self.variables);
+            let cache_key = selection_cache_key(&selection, self.variables);
+            let field_segment = cache_key.clone();
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = record.get(&cache_key);
 

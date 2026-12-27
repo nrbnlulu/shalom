@@ -249,6 +249,15 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
                     continue;
                 }
                 let mut locator_path = vec![LocatorSegment::Field(field_key.clone())];
+                if crate::selection::is_connection_key(field_key) {
+                    remove_connection_edges(
+                        value,
+                        |node| node == entity_key,
+                        record_key,
+                        field_key,
+                        &mut changed,
+                    );
+                }
                 prune_cache_value(
                     value,
                     &entity_key,
@@ -264,6 +273,46 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
         self.prune_ref_index();
 
         Some((changed, entity_key))
+    }
+}
+
+impl<S> NormalizedCache<S> {
+    /// Remove the edges of a `@connection` field whose node matches. Returns
+    /// the changed cache paths, empty when no edge matched.
+    pub(crate) fn remove_connection_edges(
+        &mut self,
+        record_key: &str,
+        field_key: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> HashSet<String> {
+        let mut changed = HashSet::new();
+        if let Some(value) = self
+            .entries
+            .get_mut(record_key)
+            .and_then(|record| record.get_mut(field_key))
+        {
+            remove_connection_edges(value, matches, record_key, field_key, &mut changed);
+        }
+        changed
+    }
+}
+
+/// An edge without its node has no place in the list: drop the edge itself
+/// instead of leaving a null `node` behind. Edges hold no locators.
+fn remove_connection_edges<S>(
+    connection: &mut CacheValue<S>,
+    matches: impl Fn(&str) -> bool,
+    record_key: &str,
+    field_key: &str,
+    changed: &mut HashSet<String>,
+) {
+    let Some(edges) = crate::connection::edges_mut(connection) else {
+        return;
+    };
+    let loaded = edges.len();
+    edges.retain(|edge| !crate::connection::edge_node(edge).is_some_and(&matches));
+    if edges.len() != loaded {
+        changed.insert(format!("{record_key}.{field_key}"));
     }
 }
 

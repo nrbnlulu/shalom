@@ -14,8 +14,8 @@ use shalom_core::{
 use crate::cache::{CacheKey, CacheLocator, CacheRecord, CacheValue, NormalizedCache};
 use crate::json_value::{JsonInput, ShalomCacheValue};
 use crate::selection::{
-    SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
-    resolve_object_selections,
+    SelectionPlans, argument_json, resolve_multitype_selections, resolve_object_selections,
+    selection_cache_key,
 };
 
 #[derive(Debug, Default)]
@@ -106,11 +106,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             cache.remove(root).map(|mut record| {
                 let mut selected = CacheRecord::new();
                 for selection in &selections {
-                    let key = field_cache_key(
-                        selection.schema_field_name(),
-                        &selection.arguments,
-                        variables,
-                    );
+                    let key = selection_cache_key(selection, variables);
                     if let Some(value) = record.remove(&key) {
                         selected.insert(key, value);
                     }
@@ -233,6 +229,110 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         Ok(Some(normalizer.changed))
     }
 
+    /// Normalize one edge of a `@connection` field and place it in the stored
+    /// list. An edge whose node is already listed is updated where it is.
+    /// `None` means the connection is not loaded.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_connection_edge<I: JsonInput<Scalar = S>>(
+        ctx: SharedShalomGlobalContext,
+        cache: &mut NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        root: &str,
+        key: String,
+        edge_kind: &SelectionKind,
+        input: I,
+        at_end: bool,
+        plans: &SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<CacheKey>>> {
+        use crate::connection::{EDGES, edge_node, edges_mut, is_inside};
+
+        let loaded = |cache: &mut NormalizedCache<S>| {
+            cache
+                .get_mut(root)
+                .and_then(|record| record.get_mut(&key))
+                .is_some_and(|connection| edges_mut(connection).is_some())
+        };
+        if !loaded(cache) {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            input.is_object(),
+            "expected an object for a connection edge"
+        );
+        // A missing required field would make the whole list unreadable.
+        ensure_complete(&ctx, edge_kind, input, "edge")?;
+        let locator = CacheLocator::root(root.to_owned()).child_field(key.clone());
+        let dependency = locator.to_path_key();
+        let mut normalizer = Normalizer::with_input(ctx, cache, variables, true, None);
+        // Only entity records are written here. The position is a placeholder.
+        let edge = normalizer.normalize_object_field(
+            plans,
+            &FieldSelection::new(
+                selection_common_for_list_item(),
+                edge_kind.clone(),
+                Vec::new(),
+            ),
+            input,
+            None,
+            root,
+            &format!("{key}.{EDGES}[0]"),
+            locator.child_field(EDGES.to_owned()).child_index(0),
+        );
+        let edge = match edge {
+            Ok(edge) if edge_node(&edge.cache_value).is_some() => edge.cache_value,
+            Ok(_) => {
+                normalizer.restore_snapshot();
+                anyhow::bail!("a connection edge requires a node with an id");
+            }
+            Err(error) => {
+                normalizer.restore_snapshot();
+                return Err(error);
+            }
+        };
+        normalizer
+            .changed
+            .retain(|changed| !is_inside(changed, &dependency));
+        normalizer
+            .pending_refs
+            .retain(|(pending, _)| !is_inside(pending, &dependency));
+        let node = edge_node(&edge).expect("checked above").to_owned();
+        if matches!(normalizer.snapshot.get(&node), Some(None)) {
+            normalizer.changed.insert(node.clone());
+        }
+        let edges = normalizer
+            .cache
+            .get_mut(root)
+            .and_then(|record| record.get_mut(&key))
+            .and_then(edges_mut)
+            .expect("the connection was checked above");
+        let position = edges
+            .iter()
+            .position(|stored| edge_node(stored) == Some(&node));
+        let moved = match position {
+            Some(position) if edges[position] == edge => false,
+            Some(position) => {
+                edges[position] = edge;
+                true
+            }
+            None if at_end => {
+                edges.push(edge);
+                true
+            }
+            None => {
+                edges.insert(0, edge);
+                true
+            }
+        };
+        if moved {
+            normalizer.changed.insert(dependency);
+        }
+        normalizer.commit_refs();
+        normalizer
+            .cache
+            .include_entity_dependencies(&mut normalizer.changed);
+        Ok(Some(normalizer.changed))
+    }
+
     /// Only for an unpublished staging cache: the caller discards the whole
     /// stage on error. Keep absolute list indices for locators across slices.
     pub fn write_window<I: JsonInput<Scalar = S>>(
@@ -264,11 +364,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             "Invalid list window"
         );
         if range.start != 0 {
-            let key = field_cache_key(
-                selection.schema_field_name(),
-                &selection.arguments,
-                variables,
-            );
+            let key = selection_cache_key(selection, variables);
             let existing = cache
                 .get(operation_root(op))
                 .and_then(|record| record.get(&key));
@@ -491,9 +587,8 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             let response_name = selection.self_selection_name().clone();
             let field_name = selection.schema_field_name();
             let raw_value = data.field(&response_name)?;
-            let field_cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(field_name, &selection.arguments, self.variables);
+            let field_cache_key = selection_cache_key(&selection, self.variables);
+            let field_segment = field_cache_key.clone();
             let field_ref_key = format!("{entity_key}.{field_segment}");
             let cached_value = next_root.remove(&field_cache_key);
             let field_locator = root_locator.child_field(field_cache_key.clone());
@@ -501,18 +596,32 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
                 self.used_refs.insert(field_ref_key.clone());
             }
 
-            let normalized = self.normalize_field(
-                plans,
-                &selection,
-                raw_value,
-                cached_value,
-                &mut next_root,
-                entity_key,
-                &field_segment,
-                &field_ref_key,
-                &field_cache_key,
-                &field_locator,
-            )?;
+            let normalized = if selection.connection {
+                self.normalize_connection(
+                    plans,
+                    &selection,
+                    raw_value,
+                    cached_value,
+                    &mut next_root,
+                    entity_key,
+                    &field_ref_key,
+                    &field_cache_key,
+                    &field_locator,
+                )?
+            } else {
+                self.normalize_field(
+                    plans,
+                    &selection,
+                    raw_value,
+                    cached_value,
+                    &mut next_root,
+                    entity_key,
+                    &field_segment,
+                    &field_ref_key,
+                    &field_cache_key,
+                    &field_locator,
+                )?
+            };
 
             if self.output_scalar.is_some() {
                 output.insert(response_name, normalized);
@@ -522,6 +631,71 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
         self.cache.insert(entity_key.to_string(), next_root);
 
         Ok(Value::Object(output))
+    }
+
+    /// Normalize one page of a `@connection` field and merge it into the
+    /// stored list (see [`crate::connection::merge_page`]).
+    #[allow(clippy::too_many_arguments)]
+    fn normalize_connection<I: JsonInput<Scalar = S>>(
+        &mut self,
+        plans: &SelectionPlans,
+        selection: &FieldSelection,
+        raw_value: Option<I>,
+        cached_value: Option<CacheValue<S>>,
+        parent_record: &mut CacheRecord<S>,
+        parent_ref_key: &str,
+        field_ref_key: &str,
+        field_cache_key: &str,
+        field_locator: &CacheLocator,
+    ) -> anyhow::Result<Value> {
+        let pending = self.pending_refs.len();
+        let mut page = CacheRecord::new();
+        let output = self.normalize_field(
+            plans,
+            selection,
+            raw_value,
+            None,
+            &mut page,
+            parent_ref_key,
+            field_cache_key,
+            field_ref_key,
+            field_cache_key,
+            field_locator,
+        )?;
+        // A position in the page is not a position in the merged list, so
+        // the connection is compared as a whole. Nothing inside it can be a
+        // fragment anchor: its nodes are entities, located by their own key.
+        let inside = |key: &str| crate::connection::is_inside(key, field_ref_key);
+        self.changed.retain(|key| !inside(key));
+        let page_refs = self.pending_refs.split_off(pending);
+        self.pending_refs
+            .extend(page_refs.into_iter().filter(|(key, _)| !inside(key)));
+        let after = argument_json(selection, "after", self.variables);
+        let page = page
+            .remove(field_cache_key)
+            .expect("the normalized field was written");
+        let (merged, changed) = match (cached_value, page) {
+            (Some(CacheValue::Object(stored)), CacheValue::Object(page)) => {
+                let merged = crate::connection::merge_page(stored, page, &after);
+                (CacheValue::Object(merged.connection), merged.changed)
+            }
+            // A later page can neither start a list nor replace a loaded one.
+            (stored, _) if !after.is_null() => {
+                if let Some(stored) = stored {
+                    parent_record.insert(field_cache_key.to_string(), stored);
+                }
+                return Ok(output);
+            }
+            (stored, page) => {
+                let changed = stored.as_ref() != Some(&page);
+                (page, changed)
+            }
+        };
+        if changed {
+            self.changed.insert(field_ref_key.to_string());
+        }
+        parent_record.insert(field_cache_key.to_string(), merged);
+        Ok(output)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -895,9 +1069,8 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
             let response_name = selection.self_selection_name().clone();
             let field_name = selection.schema_field_name();
             let raw_value = raw_obj.field(&response_name)?;
-            let field_cache_key = field_cache_key(field_name, &selection.arguments, self.variables);
-            let field_segment =
-                field_path_segment(field_name, &selection.arguments, self.variables);
+            let field_cache_key = selection_cache_key(selection, self.variables);
+            let field_segment = field_cache_key.clone();
             let field_ref_key = format!("{}.{}", object_ref_key, field_segment);
             let cached_value = next_record.remove(&field_cache_key);
             let field_locator = record_locator.child_field(field_cache_key.clone());
@@ -964,6 +1137,52 @@ pub(crate) fn operation_root(op_ctx: &SharedOpCtx) -> &'static str {
         shalom_core::operation::types::OperationType::Mutation => "ROOT_MUTATION",
         shalom_core::operation::types::OperationType::Subscription => "ROOT_SUBSCRIPTION",
     }
+}
+
+/// Whether `input` has a value for every non-null field of the selection.
+fn ensure_complete<I: JsonInput>(
+    ctx: &SharedShalomGlobalContext,
+    kind: &SelectionKind,
+    input: I,
+    path: &str,
+) -> anyhow::Result<()> {
+    let fields = match kind {
+        SelectionKind::Scalar(_) | SelectionKind::Enum(_) => return Ok(()),
+        SelectionKind::List(list) => {
+            let length = input
+                .list_len()?
+                .ok_or_else(|| anyhow::anyhow!("expected a list at {path}"))?;
+            for index in 0..length {
+                let item = input.item(index)?;
+                if !item.is_null() {
+                    ensure_complete(ctx, &list.of_kind, item, &format!("{path}[{index}]"))?;
+                } else if !list.of_kind.is_optional() {
+                    anyhow::bail!("{path}[{index}] is required");
+                }
+            }
+            return Ok(());
+        }
+        SelectionKind::Object(object) => resolve_object_selections(&object.common, ctx),
+        SelectionKind::Union(_) | SelectionKind::Interface(_) => {
+            let typename = input_string(input.field("__typename")?)?
+                .ok_or_else(|| anyhow::anyhow!("{path}.__typename is required"))?;
+            let common = match kind {
+                SelectionKind::Union(union) => &union.common.common,
+                SelectionKind::Interface(interface) => &interface.common.common,
+                _ => unreachable!(),
+            };
+            resolve_multitype_selections(common, &typename, ctx)
+        }
+    };
+    for field in fields {
+        let name = field.self_selection_name();
+        match input.field(name)?.filter(|value| !value.is_null()) {
+            Some(value) => ensure_complete(ctx, &field.kind, value, &format!("{path}.{name}"))?,
+            None if field.kind.is_optional() || field.schema_field_name() == "__typename" => {}
+            None => anyhow::bail!("{path}.{name} is required"),
+        }
+    }
+    Ok(())
 }
 
 fn input_string<I: JsonInput>(value: Option<I>) -> anyhow::Result<Option<String>> {
