@@ -172,9 +172,10 @@ pages up, by 71–92%, before counting the avoided round trips.
 | `ROOT_QUERY` as JSON (bytes) | per page | 5,265 | 26,724 | 53,674 | 107,596 |
 | | `@connection` | 5,245 | 25,747 | 51,497 | 103,000 |
 
-The retained cache is the same size within 5%: the rows are the same entities
-either way, and one merged list stands in for 20 page objects. Process RSS was
-not measured.
+The retained cache is about the same size: the rows are the same entities
+either way, and the one merged list is 4% smaller as JSON than the 20 page
+objects. One observer watches 20% fewer keys than 20 observers do. Process
+RSS was not measured.
 
 ### Method
 
