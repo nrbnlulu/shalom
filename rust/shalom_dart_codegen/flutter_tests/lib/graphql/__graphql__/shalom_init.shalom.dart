@@ -81,6 +81,31 @@ type Cat implements Animal {
   name: String!
   color: String!
 }
+
+extend type Query {
+  sitesConnection(filter: String, first: Int!, after: String): SiteConnection!
+}
+
+type SiteConnection {
+  totalCount: Int!
+  pageInfo: PageInfo!
+  edges: [SiteEdge!]!
+}
+
+type SiteEdge {
+  cursor: String!
+  node: Site!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type Site {
+  id: ID!
+  name: String!
+}
 ''';
 
 /// Register all @Query, @Fragment, @Mutation, and @Subscription operations with the Shalom client.
@@ -232,6 +257,26 @@ fragment AnimalWithOwnerWidget on Animal @observe {
     id
   }
   __typename
+}
+''',
+  );
+  client.registerOperation(
+    document: r'''
+query SitesList($filter: String, $first: Int!, $after: String) @observe {
+  sitesConnection(filter: $filter, first: $first, after: $after) @connection {
+    totalCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    edges {
+      cursor
+      node {
+        id
+        name
+      }
+    }
+  }
 }
 ''',
   );

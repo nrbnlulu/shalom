@@ -880,6 +880,18 @@ impl OperationEnv<'_> {
         let mut env = Environment::new();
         register_default_template_fns(&mut env, ctx)?;
         register_executable_fns(&mut env, ctx, op_ctx.clone(), gen_dir.to_string())?;
+        if let Some(connection) = &op_ctx.connection {
+            // Shalom sets the cursor, so callers do not pass it.
+            let variables: std::collections::BTreeMap<_, _> = op_ctx
+                .variables()
+                .iter()
+                .filter(|(name, _)| **name != connection.after_variable)
+                .collect();
+            env.add_global(
+                "connection_caller_variables",
+                minijinja::Value::from_serialize(variables),
+            );
+        }
         if op_ctx.updateable {
             let mut lists = UpdateableLists::new();
             collect_updateable_lists(&op_ctx, ctx, op_ctx.get_root(), &mut Vec::new(), &mut lists);

@@ -1,0 +1,23 @@
+query Sites($filter: String, $first: Int!, $after: String) @observe {
+  sites(filter: $filter, first: $first, after: $after) @connection {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { cursor node { id name } }
+  }
+}
+
+query SitesOnce($first: Int!, $after: String) {
+  sites(first: $first, after: $after) @connection {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { cursor node { id name } }
+  }
+}
+
+query Archived($after: String) @observe {
+  archived(first: 2, after: $after) @connection {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { cursor node { id name } }
+  }
+}
