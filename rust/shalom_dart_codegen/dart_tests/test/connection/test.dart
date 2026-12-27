@@ -10,12 +10,12 @@ import '__graphql__/SitesOnce.shalom.dart';
 
 /// Serves pages of the ids 1..[total], two per page.
 class _PagedLink extends GraphQLLink {
-  final int total;
+  static const total = 5;
   final String field;
   final requests = <Request>[];
   bool fail = false;
 
-  _PagedLink({this.total = 5, this.field = 'sites'});
+  _PagedLink({this.field = 'sites'});
 
   @override
   Stream<GraphQLResponse<GraphQLLinkPayload>> request({
