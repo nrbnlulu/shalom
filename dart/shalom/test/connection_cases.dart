@@ -269,7 +269,7 @@ void connectionCases() {
       await sites.client.evictOperation(
         name: 'Sites',
         // Neither the page size nor a cursor selects the list.
-        variables: shalomJsonValue({'filter': 'a', 'first': 50}),
+        variables: shalomJsonValue({'filter': 'a', 'first': 50, 'after': 'c2'}),
       ),
       isTrue,
     );

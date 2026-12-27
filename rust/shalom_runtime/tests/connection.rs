@@ -192,6 +192,7 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
             nodes(first: Int, after: String): NodeConnection!
             entities(first: Int, after: String): EntityConnection!
         }
+        type Mutation { sites(first: Int, after: String): SiteConnection! }
         type SiteConnection { pageInfo: PageInfo! edges: [SiteEdge!]! }
         type SiteEdge { node: Site! }
         type PageInfo { hasNextPage: Boolean! endCursor: String }
@@ -226,6 +227,29 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
     rejected(
         format!("query Q {{ sites(first: 2) @connection {body} }}"),
         "requires `after` to be bound to an operation variable",
+    );
+    rejected(
+        format!(
+            "mutation M($after: String) {{ sites(first: 2, after: $after) @connection {body} }}"
+        ),
+        "only supported on a root field of a query",
+    );
+    // Shalom sends the cursor itself, absent for the first page.
+    rejected(
+        format!("query Q($after: String!) {{ sites(first: 2, after: $after) @connection {body} }}"),
+        "`$after` to be nullable and to have no default value",
+    );
+    rejected(
+        format!(
+            r#"query Q($after: String = "x") {{ sites(first: 2, after: $after) @connection {body} }}"#
+        ),
+        "`$after` to be nullable and to have no default value",
+    );
+    rejected(
+        format!(
+            "query Q($after: String) {{ sites(first: 2, after: $after) @connection {body} other: sites(first: 2, after: $after) {body} }}"
+        ),
+        "cannot be used anywhere else in the operation",
     );
     rejected(
         format!(
@@ -507,6 +531,51 @@ fn an_edge_keeps_the_fields_another_operation_selected() {
 }
 
 #[test]
+fn a_node_can_be_selected_through_a_fragment() {
+    let mut f = fixture();
+    f.registry
+        .register_fragment("fragment SiteFields on Site { id name }")
+        .unwrap();
+    f.registry
+        .register_operation(
+            r#"query Spread($filter: String, $first: Int!, $after: String) {
+                sites(filter: $filter, first: $first, after: $after) @connection {
+                    totalCount pageInfo { hasNextPage endCursor } edges { cursor node { ...SiteFields } }
+                }
+            }"#,
+        )
+        .unwrap();
+    for (after, ids) in [(None, ["1", "2"]), (Some("c2"), ["3", "4"])] {
+        f.registry
+            .write_operation_to_cache(
+                &mut f.cache,
+                "Spread",
+                None,
+                Some(&vars("a", after)),
+                &page(&ids, true, 6),
+                &f.plans,
+            )
+            .unwrap();
+    }
+    let read = f
+        .registry
+        .read_operation_from_cache(
+            &f.cache,
+            "Spread",
+            None,
+            Some(&vars("a", None)),
+            SerdeOutput,
+            &f.plans,
+        )
+        .unwrap();
+    assert!(read.missing_refs.is_empty());
+    assert_eq!(read.data["sites"]["edges"].as_array().unwrap().len(), 4);
+    assert_eq!(read.data["sites"]["edges"][3], edge("4"));
+    // The same list as the query that selects the node fields directly.
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4"]);
+}
+
+#[test]
 fn deleting_an_entity_removes_its_edge() {
     let mut f = fixture();
     f.two_pages();
@@ -574,6 +643,40 @@ fn an_edge_can_be_inserted_and_removed_without_a_page() {
     // The inserted tail does not move the end the next page continues from.
     f.write(&vars("a", Some("c4")), &page(&["8", "5"], false, 6));
     assert_eq!(f.ids("a"), ["1", "2", "3", "4", "8", "5"]);
+}
+
+#[test]
+fn a_refetch_decides_the_place_of_an_inserted_row() {
+    // The server lists the new row on top as well: the loaded pages stay.
+    let mut f = fixture();
+    f.two_pages();
+    f.insert(&edge("0"), false).unwrap();
+    f.write(&vars("a", None), &page(&["0", "1"], true, 7));
+    assert_eq!(f.ids("a"), ["0", "1", "2", "3", "4"]);
+
+    // The server lists it somewhere below the first page. The page does
+    // not account for a loaded row above its end, so it is the whole list.
+    let mut f = fixture();
+    f.two_pages();
+    f.insert(&edge("0"), false).unwrap();
+    f.write(&vars("a", None), &page(&["1", "2"], true, 7));
+    assert_eq!(f.ids("a"), ["1", "2"]);
+
+    // A row inserted at the end is below every page and stays there.
+    let mut f = fixture();
+    f.two_pages();
+    f.insert(&edge("9"), true).unwrap();
+    f.write(&vars("a", None), &page(&["1", "2"], true, 7));
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4", "9"]);
+
+    // A row removed from the list only comes back with the page that has it.
+    let mut f = fixture();
+    f.two_pages();
+    f.registry
+        .remove_connection_node(&mut f.cache, "Sites", Some(&vars("a", None)), "1")
+        .unwrap();
+    f.write(&vars("a", None), &page(&["1", "2"], true, 6));
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4"]);
 }
 
 #[test]
