@@ -81,6 +81,50 @@ writes to the current cache and returns `false` if the list disappeared. Existin
 IDs keep their positions. The original snapshot stays unchanged. `@updateable`
 is client-only and independent of `@observe` and `@unwrap`.
 
+### Paginated Lists
+
+For a Relay connection, mark the root query field `@connection`. Shalom then
+keeps one merged list per filter (the arguments other than `first`/`after`),
+and one observed query grows as pages load:
+
+```dart
+@Query(r'''
+($filter: String, $first: Int!, $after: String) {
+  sites(filter: $filter, first: $first, after: $after) @connection {
+    pageInfo { hasNextPage endCursor }
+    edges { node { id name } }
+  }
+}
+''')
+class SitesList extends $SitesList {
+  const SitesList({super.key, required super.variables});
+
+  @override
+  Widget buildData(BuildContext context, SitesListData data, ConnectionPaging paging) { ... }
+}
+```
+
+- Do not pass `after`: the generated variables omit it. Load more with
+  `paging.loadNextPage()` in the widget, or
+  `SitesListObservable(variables: ...).fetchNextPage(client)`.
+- `paging.hasNextPage`, `paging.isLoadingNextPage` and `paging.nextPageError`
+  drive the list footer. A failed next page keeps the loaded rows.
+- Do not mount one query widget per page for a `@connection` query.
+- A refetch (`autoRefetch`, invalidation) requests the first page only. New
+  rows appear on top and the loaded pages stay. If the page cannot be placed
+  on the loaded list (a full page of new rows, or a loaded first-page row is
+  gone) the list restarts from that page. Polling does not refresh rows on
+  later pages.
+- After a create or delete mutation prefer
+  `SitesListData.insertEdgeInto(cache, variables: ..., edge: ...)`,
+  `SitesListData.removeNodeFrom(cache, variables: ..., id: ...)` or
+  `cache.delete(id)` over invalidating: they need no request and keep the
+  loaded pages. The first two return `false` if the list is not loaded.
+- Requirements: one `@connection` per query, on a root field; `after` bound to
+  a nullable variable; `edges { node { id ... } }` and
+  `pageInfo { hasNextPage endCursor }` selected directly; `node` a concrete
+  object type with a non-null `id`. Forward pagination only.
+
 For network errors and GraphQL errors, handle all response variants:
 
 ```dart
