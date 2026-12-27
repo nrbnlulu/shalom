@@ -1,7 +1,6 @@
 {% set connection = context.operation.connection -%}
-{% set op_variables = connection_caller_variables if connection else context.operation.variables -%}
+{% set op_variables = connection_caller_variables if connection else context.operation.variables %}
 {% set op_variables_exist = op_variables | length > 0 %}
-{% set op_variables = op_variables %}
 {% set typedefs = context.operation.typedefs %}
 {% set operation_name = context.operation.operation_name %}
 {% include "macros" %}

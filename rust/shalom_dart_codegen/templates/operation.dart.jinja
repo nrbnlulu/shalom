@@ -1,12 +1,11 @@
 {% include "macros" %}
 
-{% set is_observe = context.operation.observe -%}
+{% set is_observe = context.operation.observe %}
 {# The runtime sets the cursor of an observed connection. A one-shot request passes its own. -#}
 {% set connection = context.operation.connection if is_observe else none -%}
 {% set op_variables = connection_caller_variables if connection else context.operation.variables %}
 {% set op_variables_exist = op_variables | length > 0 %}
 {% set typedefs = context.operation.typedefs %}
-{% set is_observe = context.operation.observe %}
 
 
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, unused_import, camel_case_types, unnecessary_this, unnecessary_non_null_assertion, depend_on_referenced_packages, empty_statements, annotate_overrides, no_leading_underscores_for_local_identifiers, unnecessary_cast, camel_case_extensions
