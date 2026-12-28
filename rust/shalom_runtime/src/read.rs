@@ -666,6 +666,7 @@ impl CacheRegistry {
         variables: Option<&Map<String, Value>>,
         plans: &SelectionPlans,
         memo: &ReadMemo<K>,
+        previous: Option<ListIndex>,
     ) -> Option<ListIndex> {
         let op = self.operation_by_name(name).ok()?;
         if crate::normalization::operation_root(&op) != "ROOT_QUERY" {
@@ -692,6 +693,40 @@ impl CacheRegistry {
             vec![],
         );
         let plan = plans.object(&selection, &obj.common.schema_typename, &ctx);
+        // Full responses often change only a scalar. Reuse the reverse map
+        // if each position still reads the same fields and normalized records.
+        // Record keys matter for unions whose field paths stay unchanged.
+        let sources_at = |item: &CacheValue<S>| {
+            memo.sources(&(Rc::as_ptr(&plan).addr(), item.as_ref_key()?.to_owned()))
+        };
+        if let Some(mut old) = previous
+            && old.generation == self.cache_generation()
+            && old.variables.as_ref() == variables
+            && old.cache_key == key
+            && old.field == *field.self_selection_name()
+            && old.sources.len() == items.len()
+            && old.sources.iter_mut().zip(items).all(|(prior, item)| {
+                let Some(next) = sources_at(item) else {
+                    return false;
+                };
+                if Rc::ptr_eq(prior, &next) {
+                    return true;
+                }
+                if prior.refs != next.refs
+                    || prior
+                        .records
+                        .iter()
+                        .map(|r| &r.0)
+                        .ne(next.records.iter().map(|r| &r.0))
+                {
+                    return false;
+                }
+                *prior = next;
+                true
+            })
+        {
+            return Some(old);
+        }
         let mut index = ListIndex {
             field: field.self_selection_name().clone(),
             cache_key: key,
@@ -702,8 +737,7 @@ impl CacheRegistry {
             sources: Vec::with_capacity(items.len()),
         };
         for (i, item) in items.iter().enumerate() {
-            let sources =
-                memo.sources(&(Rc::as_ptr(&plan).addr(), item.as_ref_key()?.to_owned()))?;
+            let sources = sources_at(item)?;
             let mut deps = sources.refs.clone();
             cache.include_entity_dependencies(&mut deps);
             for dep in deps {

@@ -197,9 +197,9 @@ impl Owner {
                 return scope.resolve_output(result);
             }
             if c.watch != 0 {
-                self.indexes.remove(&c.watch);
                 self.memos.entry(c.watch).or_default();
             }
+            let previous = self.indexes.remove(&c.watch);
             let result = match self.memos.get_mut(&c.watch) {
                 Some(memo) => self.runtime.read_operation_reusing(
                     &self.cache,
@@ -223,12 +223,16 @@ impl Owner {
             if c.watch != 0
                 && complete
                 && c.anchor.is_none()
+                // Plain watches pay for the index only once they use upserts.
+                // Prepare declared updateable queries for their first delta.
+                && (c.patch || previous.is_some() || self.runtime.operation_by_name(&c.name)?.updateable)
                 && let Some(index) = self.runtime.index_list(
                     &self.cache,
                     &c.name,
                     vars,
                     &self.plans,
                     &self.memos[&c.watch],
+                    previous,
                 )
             {
                 self.indexes.insert(c.watch, index);

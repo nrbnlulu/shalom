@@ -337,7 +337,29 @@ fn sparse_read_tracks_aliases_variables_and_shared_dependencies() {
         )
         .unwrap();
     let index = registry
-        .index_list(&cache, "Feed", Some(&vars), &plans, &memo)
+        .index_list(&cache, "Feed", Some(&vars), &plans, &memo, None)
+        .unwrap();
+    // A scalar-only full write changes record stamps while keeping every
+    // dependency in place. The next upsert must still reach all occurrences.
+    let mut rewritten = initial.clone();
+    rewritten["rows"][1]["level"] = json!(2);
+    registry
+        .write_operation_to_cache(&mut cache, "Feed", None, Some(&vars), &rewritten, &plans)
+        .unwrap();
+    let refreshed = registry
+        .read_operation_reusing(
+            &cache,
+            "Feed",
+            None,
+            Some(&vars),
+            SerdeOutput,
+            &plans,
+            &mut memo,
+        )
+        .unwrap();
+    assert_eq!(read.used_refs, refreshed.used_refs);
+    let index = registry
+        .index_list(&cache, "Feed", Some(&vars), &plans, &memo, Some(index))
         .unwrap();
     let apply = |cache: &mut NormalizedCache, item: Value, variables: &Map<String, Value>| {
         let changed = registry

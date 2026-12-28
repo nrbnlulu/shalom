@@ -159,8 +159,10 @@ dart compile exe test/updateable/benchmark.dart -o "$TMPDIR/alerts-bench"
 
 ## Dart client CI measurements
 
-The **Dart client** CodSpeed job measures elapsed time from a changed write
-through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
+The **Dart client** CodSpeed job separately measures full writes and single-item
+upserts through delivery to the last of ten watchers at 1,000 and 10,000 items.
+Both use a JSON wrapper; the generated decoder benchmark above measures typed
+object reuse. The CI job
 compiles Shalom and the Dart fixture ahead of time, starts a client per size,
 warms it with three writes, then measures ten more. The Python CodSpeed
 fixture times a command and acknowledgment over a pipe to the warm Dart
