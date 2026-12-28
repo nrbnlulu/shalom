@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
@@ -10,6 +12,7 @@ use shalom_core::schema::types::GraphQLAny;
 
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
 use crate::json_value::{JsonOutput, SerdeOutput, ShalomCacheValue};
+use crate::read_memo::{ItemKey, ItemSources, Items, KeepOutput, Memoized, ReadMemo};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
     SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
@@ -28,6 +31,13 @@ pub struct CacheReader<'a, S: ShalomCacheValue = Value, O: JsonOutput<S> = Serde
     cache: &'a NormalizedCache<S>,
     variables: Option<&'a Map<String, Value>>,
     output: O,
+}
+
+/// State of a read that reuses unchanged list entities.
+struct Reuse<'m, V> {
+    items: RefCell<&'m mut dyn Items<V>>,
+    /// Sources of the items being built, innermost last.
+    building: RefCell<Vec<ItemSources>>,
 }
 
 impl<'a> CacheReader<'a> {
@@ -63,9 +73,17 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         op_ctx: &SharedOpCtx,
         plans: &SelectionPlans,
     ) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_operation_reusing(op_ctx, plans, None)
+    }
+    fn read_operation_reusing(
+        &self,
+        op_ctx: &SharedOpCtx,
+        plans: &SelectionPlans,
+        reuse: Option<&Reuse<'_, O::Value>>,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data = self.read_operation_value(plans, op_ctx, &mut refs, &mut missing_refs)?;
+        let data = self.read_operation_value(plans, op_ctx, &mut refs, &mut missing_refs, reuse)?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -79,6 +97,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         op_ctx: &SharedOpCtx,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let root_key = match op_ctx.op_type() {
             shalom_core::operation::types::OperationType::Query => "ROOT_QUERY",
@@ -112,6 +131,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 &field_segment,
                 refs,
                 missing_refs,
+                reuse,
             )?;
 
             output.push((response_name, value));
@@ -133,10 +153,25 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         root_ref: &str,
         plans: &SelectionPlans,
     ) -> anyhow::Result<ReadResult<O::Value>> {
+        self.read_fragment_reusing(fragment, root_ref, plans, None)
+    }
+    fn read_fragment_reusing(
+        &self,
+        fragment: &SharedFragmentContext,
+        root_ref: &str,
+        plans: &SelectionPlans,
+        reuse: Option<&Reuse<'_, O::Value>>,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
         let mut refs = RefTracker::default();
         let mut missing_refs = HashSet::new();
-        let data =
-            self.read_fragment_value(plans, fragment, root_ref, &mut refs, &mut missing_refs)?;
+        let data = self.read_fragment_value(
+            plans,
+            fragment,
+            root_ref,
+            &mut refs,
+            &mut missing_refs,
+            reuse,
+        )?;
         Ok(ReadResult {
             data,
             used_refs: refs.into_unclaimed(),
@@ -151,6 +186,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         root_ref: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let Some(cached_value) = self.cache.fragment_anchor(root_ref) else {
             missing_refs.insert(root_ref.to_string());
@@ -164,6 +200,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
             root_ref,
             refs,
             missing_refs,
+            reuse,
         )
     }
 
@@ -177,6 +214,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         field_segment: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let field_ref_key = format!("{}.{}", parent_ref_key, field_segment);
 
@@ -214,6 +252,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                         &list_ref_key,
                         refs,
                         missing_refs,
+                        reuse,
                     )
                 }
                 _ => Err(anyhow::anyhow!(
@@ -231,6 +270,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                         field_segment,
                         refs,
                         missing_refs,
+                        reuse,
                     ),
                     _ => Err(anyhow::anyhow!(
                         "expected object for field {}",
@@ -251,10 +291,19 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         field_segment: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let (record, entity_key) = match cached_value {
             CacheValue::Ref(key) => match self.cache.get(key) {
-                Some(record) => (record, Some(key.as_str())),
+                Some(record) => {
+                    if let Some(reuse) = reuse
+                        && let Some(item) = reuse.building.borrow_mut().last_mut()
+                        && let Some(stamp) = self.cache.stamp(key)
+                    {
+                        item.records.push((key.clone(), stamp));
+                    }
+                    (record, Some(key.as_str()))
+                }
                 None => {
                     missing_refs.insert(key.clone());
                     return self.output.json(Value::Null);
@@ -312,6 +361,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 &field_segment,
                 refs,
                 missing_refs,
+                reuse,
             )?;
 
             output.push((response_name, value));
@@ -346,6 +396,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         list_ref_key: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let mut output = Vec::with_capacity(cached_items.len());
         for (idx, cached_item) in cached_items.iter().enumerate() {
@@ -370,19 +421,44 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 SelectionKind::Object(_)
                 | SelectionKind::Union(_)
                 | SelectionKind::Interface(_) => match cached_item {
-                    CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
-                        plans,
-                        &FieldSelection::new(
+                    CacheValue::Ref(_) | CacheValue::Object(_) => {
+                        let selection = FieldSelection::new(
                             selection_common_for_list_item(),
                             list_sel.of_kind.clone(),
                             Vec::new(),
-                        ),
-                        cached_item,
-                        parent_ref_key,
-                        &item_segment,
-                        refs,
-                        missing_refs,
-                    )?,
+                        );
+                        match (reuse, cached_item, &list_sel.of_kind) {
+                            (Some(reuse), CacheValue::Ref(entity), SelectionKind::Object(obj)) => {
+                                let plan = plans.object(
+                                    &selection,
+                                    &obj.common.schema_typename,
+                                    &self.global_ctx,
+                                );
+                                self.read_reusable_item(
+                                    plans,
+                                    &selection,
+                                    plan,
+                                    cached_item,
+                                    entity,
+                                    parent_ref_key,
+                                    &item_segment,
+                                    refs,
+                                    missing_refs,
+                                    reuse,
+                                )?
+                            }
+                            _ => self.read_object(
+                                plans,
+                                &selection,
+                                cached_item,
+                                parent_ref_key,
+                                &item_segment,
+                                refs,
+                                missing_refs,
+                                reuse,
+                            )?,
+                        }
+                    }
                     _ => return Err(anyhow::anyhow!("expected object list item at {idx}")),
                 },
                 SelectionKind::List(inner_list) => match cached_item {
@@ -397,6 +473,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                             &item_ref_key,
                             refs,
                             missing_refs,
+                            reuse,
                         )?
                     }
                     _ => return Err(anyhow::anyhow!("expected nested list item at {idx}")),
@@ -407,6 +484,81 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         self.output.list(output)
     }
 
+    /// A concrete entity's output and dependencies are the same wherever it
+    /// appears, so they hold until one of the records behind them changes.
+    #[allow(clippy::too_many_arguments)]
+    fn read_reusable_item(
+        &self,
+        plans: &SelectionPlans,
+        selection: &FieldSelection,
+        plan: Rc<crate::selection::SelectionPlan>,
+        cached_item: &CacheValue<S>,
+        entity: &str,
+        parent_ref_key: &str,
+        item_segment: &str,
+        refs: &mut RefTracker,
+        missing_refs: &mut HashSet<String>,
+        reuse: &Reuse<'_, O::Value>,
+    ) -> anyhow::Result<O::Value> {
+        let key: ItemKey = (Rc::as_ptr(&plan).addr(), entity.to_owned());
+        let previous = reuse
+            .items
+            .borrow_mut()
+            .reuse(&key, &|record| self.cache.stamp(record))?;
+        let (value, sources) = match previous {
+            Some((value, sources)) => {
+                for dependency in &sources.refs {
+                    refs.insert(dependency.clone());
+                }
+                (value, sources)
+            }
+            None => {
+                reuse.building.borrow_mut().push(ItemSources::default());
+                let mut item_refs = RefTracker::default();
+                let mut item_missing = HashSet::new();
+                let value = self.read_object(
+                    plans,
+                    selection,
+                    cached_item,
+                    parent_ref_key,
+                    item_segment,
+                    &mut item_refs,
+                    &mut item_missing,
+                    Some(reuse),
+                );
+                let mut sources = reuse
+                    .building
+                    .borrow_mut()
+                    .pop()
+                    .expect("pushed before reading the item");
+                let value = value?;
+                sources.refs = item_refs.into_unclaimed();
+                for dependency in &sources.refs {
+                    refs.insert(dependency.clone());
+                }
+                let sources = Rc::new(sources);
+                // An incomplete item has to be read again once data arrives.
+                let value = if item_missing.is_empty() {
+                    reuse
+                        .items
+                        .borrow_mut()
+                        .store(key.clone(), plan, value, Rc::clone(&sources))?
+                } else {
+                    missing_refs.extend(item_missing);
+                    value
+                };
+                (value, sources)
+            }
+        };
+        // An enclosing item depends on everything this one does.
+        if let Some(parent) = reuse.building.borrow_mut().last_mut() {
+            parent.records.extend(sources.records.iter().cloned());
+            parent.children.push(key);
+        }
+        Ok(value)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn read_root_object(
         &self,
         plans: &SelectionPlans,
@@ -415,6 +567,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         object_ref_key: &str,
         refs: &mut RefTracker,
         missing_refs: &mut HashSet<String>,
+        reuse: Option<&Reuse<'_, O::Value>>,
     ) -> anyhow::Result<O::Value> {
         let (record, _entity_key) = match cached_value {
             CacheValue::Ref(key) => match self.cache.get(key) {
@@ -484,6 +637,7 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 &field_segment,
                 refs,
                 missing_refs,
+                reuse,
             )?;
 
             output.push((response_name, value));
@@ -497,6 +651,39 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         }
 
         self.output.object(output)
+    }
+}
+
+impl<'a, S: ShalomCacheValue, O: KeepOutput<S>> CacheReader<'a, S, O> {
+    pub(crate) fn read_operation_with_memo(
+        &self,
+        op_ctx: &SharedOpCtx,
+        plans: &SelectionPlans,
+        memo: &mut ReadMemo<O::Kept>,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
+        memo.bind_variables(self.variables);
+        let mut items = Memoized::new(memo, &self.output);
+        let reuse = Reuse {
+            items: RefCell::new(&mut items),
+            building: RefCell::default(),
+        };
+        self.read_operation_reusing(op_ctx, plans, Some(&reuse))
+    }
+
+    pub(crate) fn read_fragment_with_memo(
+        &self,
+        fragment: &SharedFragmentContext,
+        root_ref: &str,
+        plans: &SelectionPlans,
+        memo: &mut ReadMemo<O::Kept>,
+    ) -> anyhow::Result<ReadResult<O::Value>> {
+        memo.bind_variables(self.variables);
+        let mut items = Memoized::new(memo, &self.output);
+        let reuse = Reuse {
+            items: RefCell::new(&mut items),
+            building: RefCell::default(),
+        };
+        self.read_fragment_reusing(fragment, root_ref, plans, Some(&reuse))
     }
 }
 

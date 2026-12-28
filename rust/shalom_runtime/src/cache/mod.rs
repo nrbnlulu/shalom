@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -90,13 +91,56 @@ fn format_path(base: &str, path: &[LocatorSegment]) -> String {
     key
 }
 
+/// A record and the stamp of the last write that could have changed it.
+#[derive(Debug, Clone)]
+struct Entry<S> {
+    record: CacheRecord<S>,
+    stamp: u64,
+}
+
+/// Stricter than `==`, which calls `-0.0` and `0.0` equal.
+fn same_record<S: ShalomCacheValue>(left: &CacheRecord<S>, right: &CacheRecord<S>) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .all(|(key, value)| right.get(key).is_some_and(|other| same_value(value, other)))
+}
+
+fn same_value<S: ShalomCacheValue>(left: &CacheValue<S>, right: &CacheValue<S>) -> bool {
+    match (left, right) {
+        (CacheValue::Scalar(left), CacheValue::Scalar(right)) => left.same_list_item(right),
+        (CacheValue::List(left), CacheValue::List(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
+        }
+        (CacheValue::Object(left), CacheValue::Object(right)) => same_record(left, right),
+        (CacheValue::Ref(left), CacheValue::Ref(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Stamps are unique across caches, so equal stamps mean the same contents
+/// even after a cache is replaced by an earlier clone of itself.
+fn next_stamp() -> u64 {
+    static STAMP: AtomicU64 = AtomicU64::new(1);
+    STAMP.fetch_add(1, Ordering::Relaxed)
+}
+
+impl<S> Entry<S> {
+    fn new(record: CacheRecord<S>) -> Self {
+        Self {
+            record,
+            stamp: next_stamp(),
+        }
+    }
+}
+
 /// The serde-backed cache is the default (`NormalizedCache::new()`). When
 /// constructing an empty cache with `Default::default()` and no typed values
 /// to infer from, annotate the binding as `NormalizedCache`. The same applies
 /// to `CacheValue` and `CacheRecord` literals containing only references.
 #[derive(Debug, Clone)]
 pub struct NormalizedCache<S = Value> {
-    entries: HashMap<CacheKey, CacheRecord<S>>,
+    entries: HashMap<CacheKey, Entry<S>>,
     ref_index: HashMap<CacheKey, CacheLocator>,
 }
 
@@ -138,23 +182,68 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
     }
 
     pub fn get(&self, key: &str) -> Option<&CacheRecord<S>> {
-        self.entries.get(key)
+        self.entries.get(key).map(|entry| &entry.record)
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut CacheRecord<S>> {
-        self.entries.get_mut(key)
+        self.entries.get_mut(key).map(|entry| {
+            entry.stamp = next_stamp();
+            &mut entry.record
+        })
     }
 
     pub fn get_or_insert(&mut self, key: CacheKey) -> &mut CacheRecord<S> {
-        self.entries.entry(key).or_default()
+        let entry = self
+            .entries
+            .entry(key)
+            .or_insert_with(|| Entry::new(CacheRecord::new()));
+        entry.stamp = next_stamp();
+        &mut entry.record
     }
 
     pub fn insert(&mut self, key: CacheKey, record: CacheRecord<S>) {
-        self.entries.insert(key, record);
+        self.entries.insert(key, Entry::new(record));
+    }
+
+    /// Put back a record as it was, stamp included.
+    pub(crate) fn restore(&mut self, key: CacheKey, record: CacheRecord<S>, stamp: Option<u64>) {
+        let mut entry = Entry::new(record);
+        if let Some(stamp) = stamp {
+            entry.stamp = stamp;
+        }
+        self.entries.insert(key, entry);
     }
 
     pub fn remove(&mut self, key: &str) -> Option<CacheRecord<S>> {
-        self.entries.remove(key)
+        self.entries.remove(key).map(|entry| entry.record)
+    }
+
+    /// Changes whenever the record at [key] may have changed.
+    pub(crate) fn stamp(&self, key: &str) -> Option<u64> {
+        self.entries.get(key).map(|entry| entry.stamp)
+    }
+
+    /// Mark the records that are as they were in [previous] as unchanged, for
+    /// a cache that was rebuilt from a clone of it.
+    pub fn keep_unchanged_stamps(&mut self, previous: &Self) {
+        for (key, entry) in &mut self.entries {
+            if let Some(old) = previous.entries.get(key)
+                && entry.stamp != old.stamp
+                && same_record(&entry.record, &old.record)
+            {
+                entry.stamp = old.stamp;
+            }
+        }
+    }
+
+    /// Give [key] back the stamp it had when its record was [previous], if a
+    /// write left the record that way.
+    pub(crate) fn keep_stamp(&mut self, key: &str, previous: &CacheRecord<S>, stamp: u64) {
+        if let Some(entry) = self.entries.get_mut(key)
+            && same_record(&entry.record, previous)
+        {
+            entry.stamp = stamp;
+        }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &CacheKey> {
@@ -237,19 +326,20 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
 
         let mut changed = HashSet::new();
         changed.insert(entity_key.clone());
-        for field_key in removed_record.keys() {
+        for field_key in removed_record.record.keys() {
             changed.insert(format!("{entity_key}.{field_key}"));
         }
 
         let mut ref_index = std::mem::take(&mut self.ref_index);
 
-        for (record_key, record) in self.entries.iter_mut() {
-            for (field_key, value) in record.iter_mut() {
+        for (record_key, entry) in self.entries.iter_mut() {
+            let mut modified = false;
+            for (field_key, value) in entry.record.iter_mut() {
                 if matches!(value, CacheValue::Scalar(_)) {
                     continue;
                 }
                 let mut locator_path = vec![LocatorSegment::Field(field_key.clone())];
-                prune_cache_value(
+                modified |= prune_cache_value(
                     value,
                     &entity_key,
                     record_key,
@@ -257,6 +347,9 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
                     &mut ref_index,
                     &mut changed,
                 );
+            }
+            if modified {
+                entry.stamp = next_stamp();
             }
         }
 
@@ -398,10 +491,10 @@ fn shift_list_locators(
 }
 
 fn resolve_locator<'a, S>(
-    entries: &'a HashMap<CacheKey, CacheRecord<S>>,
+    entries: &'a HashMap<CacheKey, Entry<S>>,
     locator: &CacheLocator,
 ) -> Option<&'a CacheValue<S>> {
-    let base = entries.get(&locator.base)?;
+    let base = &entries.get(&locator.base)?.record;
     let (first, rest) = locator.path.split_first()?;
     let mut current = match first {
         LocatorSegment::Field(key) => base.get(key)?,

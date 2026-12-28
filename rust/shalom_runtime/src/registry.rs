@@ -144,6 +144,36 @@ impl CacheRegistry {
         Ok(result)
     }
 
+    /// [`Self::read_operation_from_cache`] for a watcher that reads the same
+    /// target repeatedly: unchanged list entities come from [memo].
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_operation_reusing<'a, S, O>(
+        &self,
+        cache: &NormalizedCache<S>,
+        op_name: &str,
+        anchor: Option<&str>,
+        variables: Option<&Map<String, Value>>,
+        output: O,
+        plans: &crate::selection::SelectionPlans,
+        memo: &mut crate::read_memo::ReadMemo<O::Kept>,
+    ) -> anyhow::Result<crate::read::ReadResult<O::Value>>
+    where
+        S: crate::json_value::ShalomCacheValue + 'a,
+        O: crate::read_memo::KeepOutput<S>,
+    {
+        plans.bind_registry(&self.cache_generation);
+        let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
+        let mut result = match anchor {
+            Some(key) => {
+                reader.read_fragment_with_memo(&self.fragment_by_name(op_name)?, key, plans, memo)
+            }
+            None => reader.read_operation_with_memo(&self.operation_by_name(op_name)?, plans, memo),
+        }?;
+        cache.include_entity_dependencies(&mut result.used_refs);
+        cache.include_entity_dependencies(&mut result.missing_refs);
+        Ok(result)
+    }
+
     /// Normalize into a caller-owned cache without building a response tree.
     pub fn write_operation_to_cache<'a, S: crate::json_value::ShalomCacheValue + 'a>(
         &self,

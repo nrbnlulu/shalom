@@ -37,6 +37,8 @@ pub struct Normalizer<'a, S: ShalomCacheValue = Value> {
     used_refs: HashSet<CacheKey>,
     capture_snapshot: bool,
     snapshot: HashMap<CacheKey, Option<CacheRecord<S>>>,
+    /// Stamps of the snapshotted records, to restore on the unchanged ones.
+    stamps: HashMap<CacheKey, u64>,
     pending_refs: Vec<(CacheKey, CacheLocator)>,
     output_scalar: Option<fn(&S) -> Value>,
     root_window: Option<std::ops::Range<usize>>,
@@ -61,6 +63,7 @@ impl<'a> Normalizer<'a, Value> {
         Self {
             capture_snapshot: true,
             snapshot: HashMap::new(),
+            stamps: HashMap::new(),
             ..Self::new(global_ctx, cache, variables)
         }
     }
@@ -82,6 +85,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             used_refs: HashSet::new(),
             capture_snapshot,
             snapshot: HashMap::new(),
+            stamps: HashMap::new(),
             pending_refs: Vec::new(),
             output_scalar,
             root_window: None,
@@ -142,7 +146,8 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
     fn restore_snapshot(self) {
         for (key, previous) in self.snapshot {
             if let Some(record) = previous {
-                self.cache.insert(key, record);
+                let stamp = self.stamps.get(&key).copied();
+                self.cache.restore(key, record, stamp);
             } else {
                 self.cache.remove(&key);
             }
@@ -288,6 +293,12 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         for (key, locator) in self.pending_refs.drain(..) {
             self.cache.record_ref(key, locator);
         }
+        // Readers reuse what they built from records that did not change.
+        for (key, stamp) in &self.stamps {
+            if let Some(Some(previous)) = self.snapshot.get(key) {
+                self.cache.keep_stamp(key, previous, *stamp);
+            }
+        }
     }
 
     fn scalar_output(&self, scalar: &S) -> Value {
@@ -298,6 +309,9 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
     /// Snapshot a top-level cache key the first time it is about to be written.
     fn snapshot_key(&mut self, key: &str) {
         if self.capture_snapshot && !self.snapshot.contains_key(key) {
+            if let Some(stamp) = self.cache.stamp(key) {
+                self.stamps.insert(key.to_string(), stamp);
+            }
             self.snapshot
                 .insert(key.to_string(), self.cache.get(key).cloned());
         }
