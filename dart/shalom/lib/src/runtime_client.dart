@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:shalom/shalom.dart';
 
+import 'isolate_channel.dart'
+    if (dart.library.js_interop) 'isolate_channel_web.dart';
 import 'opaque_cache.dart';
 import 'native_library.dart'
     if (dart.library.js_interop) 'native_library_web.dart';
@@ -17,6 +19,7 @@ export 'rust/api/runtime.dart'
         ObserverInfo;
 
 part 'opaque_client.dart';
+part 'worker_client.dart';
 
 // ---------------------------------------------------------------------------
 // ObservedRefInput helpers (exported so codegen templates can use them via
