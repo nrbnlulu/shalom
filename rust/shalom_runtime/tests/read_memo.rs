@@ -304,6 +304,101 @@ fn reusing_reads_match_full_reads_across_random_changes() {
 }
 
 #[test]
+fn sparse_read_tracks_aliases_variables_and_shared_dependencies() {
+    let registry = CacheRegistry::from_schema(SCHEMA).unwrap();
+    registry
+        .register_operation(
+            r#"query Feed($site: ID!) {
+        rows: alerts(site: $site) { id level source { siteId unit { id name } } }
+    }"#,
+        )
+        .unwrap();
+    let mut cache = NormalizedCache::new();
+    let plans = SelectionPlans::default();
+    let mut memo = ReadMemo::default();
+    let vars = Map::from_iter([("site".to_string(), json!("s"))]);
+    let row = |id, unit, name: &str| {
+        json!({"id":id,"level":1,
+        "source":{"siteId":"s","unit":{"id":unit,"name":name}}})
+    };
+    let initial = json!({"rows":[row(1,1,"a"),row(2,2,"b"),row(3,1,"a"),row(1,1,"a")]});
+    registry
+        .write_operation_to_cache(&mut cache, "Feed", None, Some(&vars), &initial, &plans)
+        .unwrap();
+    let read = registry
+        .read_operation_reusing(
+            &cache,
+            "Feed",
+            None,
+            Some(&vars),
+            SerdeOutput,
+            &plans,
+            &mut memo,
+        )
+        .unwrap();
+    let index = registry
+        .index_list(&cache, "Feed", Some(&vars), &plans, &memo, None)
+        .unwrap();
+    // A scalar-only full write changes record stamps while keeping every
+    // dependency in place. The next upsert must still reach all occurrences.
+    let mut rewritten = initial.clone();
+    rewritten["rows"][1]["level"] = json!(2);
+    registry
+        .write_operation_to_cache(&mut cache, "Feed", None, Some(&vars), &rewritten, &plans)
+        .unwrap();
+    let refreshed = registry
+        .read_operation_reusing(
+            &cache,
+            "Feed",
+            None,
+            Some(&vars),
+            SerdeOutput,
+            &plans,
+            &mut memo,
+        )
+        .unwrap();
+    assert_eq!(read.used_refs, refreshed.used_refs);
+    let index = registry
+        .index_list(&cache, "Feed", Some(&vars), &plans, &memo, Some(index))
+        .unwrap();
+    let apply = |cache: &mut NormalizedCache, item: Value, variables: &Map<String, Value>| {
+        let changed = registry
+            .upsert_list_item(
+                cache,
+                "Feed",
+                &["rows".into()],
+                None,
+                Some(&vars),
+                &item,
+                &plans,
+            )
+            .unwrap()
+            .unwrap();
+        registry
+            .list_patch(
+                cache,
+                Some(variables),
+                SerdeOutput,
+                &plans,
+                &index,
+                &changed,
+                &read.used_refs,
+            )
+            .unwrap()
+    };
+    let patch = apply(&mut cache, row(1, 1, "updated"), &vars).unwrap();
+    assert_eq!(
+        patch,
+        json!({"rows":{"0":row(1,1,"updated"),"2":row(3,1,"updated"),"3":row(1,1,"updated")}})
+    );
+    let other = Map::from_iter([("site".to_string(), json!("other"))]);
+    assert!(apply(&mut cache, row(2, 2, "updated"), &other).is_none());
+    // Replacing a reference changes the dependencies; appending changes membership.
+    assert!(apply(&mut cache, row(1, 4, "new"), &vars).is_none());
+    assert!(apply(&mut cache, row(4, 4, "new"), &vars).is_none());
+}
+
+#[test]
 fn one_changed_entity_rebuilds_only_the_items_that_use_it() {
     let mut r = Random(7);
     let mut h = Harness::new();

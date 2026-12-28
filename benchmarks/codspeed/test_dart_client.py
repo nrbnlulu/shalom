@@ -21,6 +21,15 @@ def reply(process):
 
 @pytest.mark.parametrize("items", [1_000, 10_000], ids=["1k-10-watchers", "10k-10-watchers"])
 def test_changed_write_to_last_watcher(benchmark, items):
+    measure_delivery(benchmark, items, "write")
+
+
+@pytest.mark.parametrize("items", [1_000, 10_000], ids=["1k-10-watchers", "10k-10-watchers"])
+def test_upsert_to_last_watcher(benchmark, items):
+    measure_delivery(benchmark, items, "upsert")
+
+
+def measure_delivery(benchmark, items, command):
     process = subprocess.Popen(
         ["target/codspeed-dart-client", "target/release/libshalom_ffi.so", str(items)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -28,7 +37,7 @@ def test_changed_write_to_last_watcher(benchmark, items):
     samples = []
 
     def update():
-        process.stdin.write("write\n")
+        process.stdin.write(f"{command}\n")
         process.stdin.flush()
         revision, elapsed_us, gap_us = map(int, reply(process).split())
         assert revision == len(samples) + 1 and 0 < gap_us <= elapsed_us
@@ -57,5 +66,5 @@ def test_changed_write_to_last_watcher(benchmark, items):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a") as out:
-            out.write(f"- {items:,} items, 10 watchers: Dart median delivery **{elapsed:.1f} ms**, "
-                      f"p95 longest isolate timer gap **{p95_gap:.1f} ms** ({len(gaps)} updates).\n")
+            out.write(f"- {command}, {items:,} items, 10 watchers: Dart median delivery **{elapsed:.3f} ms**, "
+                      f"p95 longest isolate timer gap **{p95_gap:.3f} ms** ({len(gaps)} updates).\n")

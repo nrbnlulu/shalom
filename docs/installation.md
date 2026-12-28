@@ -21,7 +21,7 @@ The command installs the `shalom` binary on your PATH.
 
 ```yaml
 dependencies:
-  shalom: ^0.1.12
+  shalom: ^0.1.13
   shalom_flutter: ^0.1.0
   shalom_annotations: ^0.1.0
 ```

@@ -1,3 +1,7 @@
+query Alerts @observe @updateable {
+  alerts { id text location source { __typename ... on Sensor { id name } ... on Camera { id name } } }
+}
+
 query ChatRooms($kind: String!) @updateable @observe {
   chatRooms { id unread_messages: messages(kind: $kind) { id text } }
   tags

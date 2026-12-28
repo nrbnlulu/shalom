@@ -10,8 +10,10 @@ use shalom_core::operation::fragments::SharedFragmentContext;
 use shalom_core::operation::types::{FieldSelection, SelectionKind};
 use shalom_core::schema::types::GraphQLAny;
 
+use crate::CacheRegistry;
 use crate::cache::{CacheRecord, CacheValue, NormalizedCache};
 use crate::json_value::{JsonOutput, SerdeOutput, ShalomCacheValue};
+use crate::read_memo::ListIndex;
 use crate::read_memo::{ItemKey, ItemSources, Items, KeepOutput, Memoized, ReadMemo};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
@@ -651,6 +653,171 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
         }
 
         self.output.object(output)
+    }
+}
+
+impl CacheRegistry {
+    /// Index only complete, identified concrete rows. Other shapes continue
+    /// through the general reader, including path-anchored list elements.
+    pub fn index_list<S: ShalomCacheValue, K>(
+        &self,
+        cache: &NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+        plans: &SelectionPlans,
+        memo: &ReadMemo<K>,
+        previous: Option<ListIndex>,
+    ) -> Option<ListIndex> {
+        let op = self.operation_by_name(name).ok()?;
+        if crate::normalization::operation_root(&op) != "ROOT_QUERY" {
+            return None;
+        }
+        let ctx = self.global_ctx();
+        let fields = resolve_object_selections(op.get_root(), &ctx);
+        let [field] = fields.as_slice() else {
+            return None;
+        };
+        let SelectionKind::List(list) = &field.kind else {
+            return None;
+        };
+        let SelectionKind::Object(obj) = &list.of_kind else {
+            return None;
+        };
+        let key = field_cache_key(field.schema_field_name(), &field.arguments, variables);
+        let CacheValue::List(items) = cache.get("ROOT_QUERY")?.get(&key)? else {
+            return None;
+        };
+        let selection = FieldSelection::new(
+            selection_common_for_list_item(),
+            list.of_kind.clone(),
+            vec![],
+        );
+        let plan = plans.object(&selection, &obj.common.schema_typename, &ctx);
+        // Full responses often change only a scalar. Reuse the reverse map
+        // if each position still reads the same fields and normalized records.
+        // Record keys matter for unions whose field paths stay unchanged.
+        let sources_at = |item: &CacheValue<S>| {
+            memo.sources(&(Rc::as_ptr(&plan).addr(), item.as_ref_key()?.to_owned()))
+        };
+        if let Some(mut old) = previous
+            && old.generation == self.cache_generation()
+            && old.variables.as_ref() == variables
+            && old.cache_key == key
+            && old.field == *field.self_selection_name()
+            && old.sources.len() == items.len()
+            && old.sources.iter_mut().zip(items).all(|(prior, item)| {
+                let Some(next) = sources_at(item) else {
+                    return false;
+                };
+                if Rc::ptr_eq(prior, &next) {
+                    return true;
+                }
+                if prior.refs != next.refs
+                    || prior
+                        .records
+                        .iter()
+                        .map(|r| &r.0)
+                        .ne(next.records.iter().map(|r| &r.0))
+                {
+                    return false;
+                }
+                *prior = next;
+                true
+            })
+        {
+            return Some(old);
+        }
+        let mut index = ListIndex {
+            field: field.self_selection_name().clone(),
+            cache_key: key,
+            selection,
+            generation: self.cache_generation(),
+            variables: variables.cloned(),
+            rows: Default::default(),
+            sources: Vec::with_capacity(items.len()),
+        };
+        for (i, item) in items.iter().enumerate() {
+            let sources = sources_at(item)?;
+            let mut deps = sources.refs.clone();
+            cache.include_entity_dependencies(&mut deps);
+            for dep in deps {
+                index.rows.entry(dep).or_default().push(i);
+            }
+            index.sources.push(sources);
+        }
+        Some(index)
+    }
+
+    /// Return a sparse set of replacements only when every invalidated
+    /// dependency belongs to indexed rows and the watch set stays valid.
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_patch<S: ShalomCacheValue, O: JsonOutput<S>>(
+        &self,
+        cache: &NormalizedCache<S>,
+        variables: Option<&Map<String, Value>>,
+        output: O,
+        plans: &SelectionPlans,
+        index: &ListIndex,
+        changed: &HashSet<String>,
+        deps: &HashSet<String>,
+    ) -> anyhow::Result<Option<O::Value>> {
+        if index.generation != self.cache_generation() || index.variables.as_ref() != variables {
+            return Ok(None);
+        }
+        let mut positions = HashSet::new();
+        for dep in changed.intersection(deps) {
+            let Some(rows) = index.rows.get(dep) else {
+                return Ok(None);
+            };
+            positions.extend(rows.iter().copied());
+        }
+        let Some(CacheValue::List(items)) = cache
+            .get("ROOT_QUERY")
+            .and_then(|r| r.get(&index.cache_key))
+        else {
+            return Ok(None);
+        };
+        if positions.is_empty() || items.len() != index.sources.len() {
+            return Ok(None);
+        }
+        plans.bind_registry(&self.cache_generation);
+        let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
+        let mut replacements = Vec::with_capacity(positions.len());
+        for i in positions {
+            let mut refs = RefTracker::default();
+            let mut missing = HashSet::new();
+            let row = reader.read_object(
+                plans,
+                &index.selection,
+                &items[i],
+                "ROOT_QUERY",
+                &format!("{}[{i}]", index.cache_key),
+                &mut refs,
+                &mut missing,
+                None,
+            )?;
+            let sources = &index.sources[i];
+            if !missing.is_empty() || refs.into_unclaimed() != sources.refs {
+                return Ok(None);
+            }
+            // Polymorphic fields can keep the same path while changing the
+            // normalized record it points at. Rebuild the index in that case.
+            let mut expanded = sources.refs.clone();
+            cache.include_entity_dependencies(&mut expanded);
+            if expanded.iter().any(|key| {
+                !index
+                    .rows
+                    .get(key)
+                    .is_some_and(|rows| rows.binary_search(&i).is_ok())
+            }) {
+                return Ok(None);
+            }
+            replacements.push((i.to_string(), row));
+        }
+        let rows = reader.output.object(replacements)?;
+        Ok(Some(
+            reader.output.object(vec![(index.field.clone(), rows)])?,
+        ))
     }
 }
 
