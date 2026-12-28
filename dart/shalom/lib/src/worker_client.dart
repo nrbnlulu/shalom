@@ -296,6 +296,14 @@ class _WorkerHost {
       unawaited(controller.close());
     }
     _watches.clear();
+    _cancelLinks();
+  }
+
+  void _cancelLinks() {
+    for (final subscription in _links.values) {
+      unawaited(subscription.cancel());
+    }
+    _links.clear();
   }
 
   Future<void> close() async {
@@ -667,6 +675,9 @@ class _WorkerClient extends ShalomRuntimeClient {
     }
   }
 
+  JsonObject? _ownedOrNull(JsonObject? data) =>
+      data == null ? null : _owned(data);
+
   @override
   Map<String, int> get opaqueCacheStats => throw UnsupportedError(
     'A worker client cannot answer synchronously; use getOpaqueCacheStats',
@@ -718,7 +729,7 @@ class _WorkerClient extends ShalomRuntimeClient {
       variables,
       decoder,
       jsonDecoder,
-      jsonVariables,
+      _ownedOrNull(jsonVariables),
       executionPolicy,
       retryDelay,
       autoRefetch,
@@ -730,7 +741,7 @@ class _WorkerClient extends ShalomRuntimeClient {
     required String name,
     required T Function(JsonObject) decoder,
     JsonObject? variables,
-  }) => _host.watch(_openUncached<T>(name, decoder, variables));
+  }) => _host.watch(_openUncached<T>(name, decoder, _ownedOrNull(variables)));
 
   @override
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
@@ -766,7 +777,7 @@ class _WorkerClient extends ShalomRuntimeClient {
       variables,
       decoder,
       jsonDecoder,
-      jsonVariables,
+      _ownedOrNull(jsonVariables),
       retryDelay,
     ),
   );
@@ -793,14 +804,15 @@ class _WorkerClient extends ShalomRuntimeClient {
   Future<JsonObject?> readJsonOperation({
     required String name,
     JsonObject? variables,
-  }) async => await _host.call(_readJson(name, variables)) as JsonObject?;
+  }) async =>
+      await _host.call(_readJson(name, _ownedOrNull(variables))) as JsonObject?;
 
   @override
   Future<void> writeJsonOperation({
     required String name,
     required JsonObject data,
     JsonObject? variables,
-  }) => _host.call(_writeJson(name, _owned(data), variables));
+  }) => _host.call(_writeJson(name, _owned(data), _ownedOrNull(variables)));
 
   @override
   Future<void> writeOperation<T extends OperationInterface>({
@@ -833,7 +845,14 @@ class _WorkerClient extends ShalomRuntimeClient {
     required JsonObject item,
     JsonObject? variables,
   }) => _host.call(
-    _upsert(_address(target), name, path, parentId, _owned(item), variables),
+    _upsert(
+      _address(target),
+      name,
+      path == null ? null : List.of(path),
+      parentId,
+      _owned(item),
+      _ownedOrNull(variables),
+    ),
   );
 
   /// A target is the list itself; only its address needs to cross isolates.

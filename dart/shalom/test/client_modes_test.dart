@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:shalom/shalom.dart';
+import 'package:shalom/src/rust/api/runtime.dart' show GraphQlResponseInput;
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
@@ -305,6 +306,19 @@ void _clientTests({required bool worker}) {
     expect((response as GraphQLData<_Data>).data.name, 'a.txt');
   });
 
+  test('accepts a parsed payload from a custom link', () async {
+    link.response = GraphQLData(
+      data: ParsedGraphQLLinkPayload(
+        response: GraphQlResponseInput.data(
+          data: shalomJsonValue({
+            'user': {'id': '1', 'name': 'Parsed'},
+          }),
+        ),
+      ),
+    );
+    await _Watcher(_watchUser(client)).named('Parsed');
+  });
+
   test('delivers a decoder failure as the same type of error', () async {
     final watcher = _Watcher(
       client.request<_Data>(
@@ -399,6 +413,52 @@ void _workerTests() {
       throwsUnsupportedError,
     );
     expect(() => client.opaqueCacheStats, throwsUnsupportedError);
+  });
+
+  test('a decoder that cannot be sent fails only its own call', () async {
+    final (client, _) = _create(worker: true);
+    final port = ReceivePort();
+    addTearDown(port.close);
+    _Data decode(JsonObject data) {
+      port.sendPort;
+      return _Data(data);
+    }
+
+    final watcher = _Watcher(
+      client.request<_Data>(
+        name: 'GetUser',
+        decoder: _Data.decode,
+        jsonDecoder: decode,
+      ),
+    );
+    await _until(() => watcher.events.isNotEmpty);
+    expect('${watcher.events.first}', contains('unsendable'));
+    await expectLater(
+      client.mutate<_Data>(
+        name: 'Rename',
+        variables: shalomJsonValue({'name': 'Lin'}),
+        decoder: _Data.decode,
+        jsonDecoder: decode,
+      ),
+      throwsArgumentError,
+    );
+    await _Watcher(_watchUser(client)).named('Ada');
+  });
+
+  test('variables are read when the call is made', () async {
+    final (client, _) = _create(worker: true);
+    final variables = <String, dynamic>{'id': 'a'};
+    final watcher = _Watcher(
+      client.request<_Data>(
+        name: 'GetItem',
+        jsonVariables: variables,
+        decoder: _Data.decode,
+        jsonDecoder: _Data.new,
+      ),
+    );
+    variables['id'] = 'b';
+    await watcher.named('Ada');
+    expect((watcher.last!.data.data['item'] as Map)['id'], 'a');
   });
 
   test('copies a written item before the caller can change it', () async {
