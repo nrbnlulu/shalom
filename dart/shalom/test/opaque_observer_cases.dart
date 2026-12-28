@@ -179,6 +179,133 @@ void opaqueObserverCases() {
     },
   );
 
+  test('watched lists reuse unchanged entities between snapshots', () async {
+    final client = create(
+      _NeverLink(),
+      schema: '''
+      type Query { rows: [Row!]! }
+      type Row { id: ID!, text: String!, unit: Unit! }
+      type Unit { id: ID!, name: String! }
+      ''',
+    );
+    if (!client.usesOpaqueCache) return;
+    client.registerOperation(
+      document: 'query Rows { rows { id text unit { id name } } }',
+    );
+    JsonObject row(int id, String text) => {
+      'id': '$id',
+      'text': text,
+      'unit': {'id': '${id % 2}', 'name': 'unit ${id % 2}'},
+    };
+    await client.writeJsonOperation(
+      name: 'Rows',
+      data: {
+        'rows': [for (var id = 0; id < 6; id++) row(id, 'first')],
+      },
+    );
+    final events = StreamIterator(
+      client.request<_TestData>(
+        name: 'Rows',
+        executionPolicy: .cacheFirst,
+        decoder: _tdJson,
+        jsonDecoder: _TestData.new,
+      ),
+    );
+    addTearDown(events.cancel);
+    Future<List> nextRows() async {
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+      return (events.current as GraphQLData<_TestData>).data['rows'] as List;
+    }
+
+    bool upsert(JsonObject item) =>
+        client.upsertJsonListItem(name: 'Rows', path: ['rows'], item: item);
+
+    await nextRows();
+    // Items are kept from the second read of a watch onwards.
+    expect(upsert(row(0, 'second')), isTrue);
+    final second = await nextRows();
+    expect(upsert(row(1, 'second')), isTrue);
+    final third = await nextRows();
+    expect(third[1], row(1, 'second'));
+    for (final index in [0, 2, 3, 4, 5]) {
+      expect(identical(third[index], second[index]), isTrue);
+    }
+    expect(() => (third[2] as Map)['text'] = 'x', throwsUnsupportedError);
+    expect(() => (third[2]['unit'] as Map).clear(), throwsUnsupportedError);
+
+    // An entity shared by several items rebuilds each of them.
+    expect(
+      upsert({
+        ...row(3, 'first'),
+        'unit': {'id': '1', 'name': 'renamed'},
+      }),
+      isTrue,
+    );
+    final fourth = await nextRows();
+    expect(
+      [for (final item in fourth) item['unit']['name']],
+      ['unit 0', 'renamed', 'unit 0', 'renamed', 'unit 0', 'renamed'],
+    );
+    for (final index in [0, 2, 4]) {
+      expect(identical(fourth[index], third[index]), isTrue);
+    }
+
+    await events.cancel();
+  });
+
+  test('large staged writes keep unchanged entities reusable', () async {
+    final client = create(
+      _NeverLink(),
+      schema: '''
+      type Query { rows: [Row!]! }
+      type Row { id: ID!, text: String! }
+      ''',
+    );
+    if (!client.usesOpaqueCache) return;
+    client.registerOperation(document: 'query Rows { rows { id text } }');
+    Future<void> write(String first) => client.writeJsonOperation(
+      name: 'Rows',
+      data: {
+        'rows': [
+          for (var id = 0; id < 600; id++)
+            {'id': '$id', 'text': id == 0 ? first : 'same'},
+        ],
+      },
+    );
+    await write('a');
+    final events = StreamIterator(
+      client.request<_TestData>(
+        name: 'Rows',
+        executionPolicy: .cacheFirst,
+        decoder: _tdJson,
+        jsonDecoder: _TestData.new,
+      ),
+    );
+    addTearDown(events.cancel);
+    Future<List> nextRows() async {
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 3)),
+        isTrue,
+      );
+      return (events.current as GraphQLData<_TestData>).data['rows'] as List;
+    }
+
+    await nextRows();
+    await write('b');
+    final second = await nextRows();
+    await write('c');
+    final third = await nextRows();
+    expect(third[0], {'id': '0', 'text': 'c'});
+    for (var index = 1; index < 600; index++) {
+      expect(identical(third[index], second[index]), isTrue);
+    }
+
+    await events.cancel();
+  });
+
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());
     client.registerOperation(document: 'query Q { version }');

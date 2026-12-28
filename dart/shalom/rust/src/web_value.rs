@@ -7,6 +7,7 @@ use serde_json::Value;
 use shalom_runtime::{
     cache::CacheValue,
     json_value::{JsonInput, JsonOutput, ShalomCacheValue},
+    read_memo::KeepOutput,
 };
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::JsValue;
@@ -79,6 +80,17 @@ impl<'a> Scope<'a> {
     }
     pub fn new(host: &'a Function, counts: &'a Rc<Counts>) -> Self {
         Self { host, counts }
+    }
+    fn leaf(&self, value: JsValue) -> Rc<Leaf> {
+        let counts = self.counts.clone();
+        let live = counts.live.get() + 1;
+        counts.live.set(live);
+        counts.peak.set(live.max(counts.peak.get()));
+        Rc::new(Leaf {
+            value,
+            host: self.host.clone(),
+            counts,
+        })
     }
     pub fn input(&self, node: Handle) -> Cursor<'_> {
         Cursor {
@@ -171,15 +183,7 @@ impl JsonInput for Cursor<'_> {
         if value.is_null() {
             return Ok(Scalar::Native(Value::Null));
         }
-        let counts = self.scope.counts.clone();
-        let live = counts.live.get() + 1;
-        counts.live.set(live);
-        counts.peak.set(live.max(counts.peak.get()));
-        Ok(Scalar::Dart(Rc::new(Leaf {
-            value,
-            host: self.scope.host.clone(),
-            counts,
-        })))
+        Ok(Scalar::Dart(self.scope.leaf(value)))
     }
 }
 impl JsonOutput<Scalar> for &Scope<'_> {
@@ -207,5 +211,20 @@ impl JsonOutput<Scalar> for &Scope<'_> {
             a.push(&i.into());
         }
         self.slot("map", a.into(), JsValue::NULL)
+    }
+}
+impl KeepOutput<Scalar> for &Scope<'_> {
+    type Kept = Rc<Leaf>;
+    fn keep(&self, value: Handle) -> Result<(Handle, Option<Rc<Leaf>>)> {
+        // "retain" freezes and boxes the value behind a slot.
+        let boxed = call(self.host, "retain", &value.into(), &JsValue::NULL)?;
+        if boxed.is_null() || boxed.is_undefined() {
+            return Ok((value, None));
+        }
+        let kept = self.leaf(boxed);
+        Ok((self.restore(&kept)?, Some(kept)))
+    }
+    fn restore(&self, kept: &Rc<Leaf>) -> Result<Handle> {
+        self.slot("local", kept.value.clone(), JsValue::NULL)
     }
 }

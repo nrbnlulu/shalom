@@ -6,6 +6,7 @@ use dart_sys::Dart_PersistentHandle;
 use serde_json::Value;
 use shalom_runtime::cache::CacheValue;
 use shalom_runtime::json_value::{JsonOutput, ShalomCacheValue};
+use shalom_runtime::read_memo::KeepOutput;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -199,5 +200,21 @@ impl JsonOutput<Scalar> for &Scope<'_> {
             checked((self.api.set)(entries, 2 * i + 1, v.handle, v.slot))?;
         }
         checked((self.api.object)(entries)).map(OutputValue::handle)
+    }
+}
+impl KeepOutput<Scalar> for &Scope<'_> {
+    type Kept = Rc<Leaf>;
+    fn keep(&self, value: OutputValue) -> Result<(OutputValue, Option<Rc<Leaf>>)> {
+        let handle = self.resolve_output(value)?;
+        let mut ok = 0;
+        let frozen = checked((self.api.freeze)(handle, &mut ok))?;
+        // Leave a value that cannot be frozen to fail with the whole result.
+        if ok == 0 {
+            return Ok((OutputValue::handle(handle), None));
+        }
+        Ok((OutputValue::handle(frozen), Some(self.retain(frozen)?)))
+    }
+    fn restore(&self, kept: &Rc<Leaf>) -> Result<OutputValue> {
+        Ok(OutputValue::handle(kept.local()))
     }
 }

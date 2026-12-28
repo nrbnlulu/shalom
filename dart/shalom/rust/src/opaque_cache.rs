@@ -14,6 +14,7 @@ use shalom_runtime::{
     cache::{CacheLocator, NormalizedCache},
     gc::{SubscriptionTracker, collect_garbage},
     json_value::JsonOutput,
+    read_memo::ReadMemo,
     selection::SelectionPlans,
 };
 use std::{
@@ -26,7 +27,7 @@ flutter_rust_bridge::frb_generated_rust_opaque_dart2rust!();
 use crate::dart_value::Handle;
 #[cfg(not(target_family = "wasm"))]
 use crate::dart_value::PackedInput;
-use crate::dart_value::{Callbacks, Counts, Scalar, Scope};
+use crate::dart_value::{Callbacks, Counts, Leaf, Scalar, Scope};
 #[cfg(not(target_family = "wasm"))]
 type Reply = extern "C" fn(*const u8, usize) -> Handle;
 type Cache = NormalizedCache<Scalar>;
@@ -44,6 +45,8 @@ struct Owner {
     runtime: CacheRegistry,
     cache: Cache,
     plans: SelectionPlans,
+    // List items each watch can reuse on its next read.
+    memos: HashMap<i64, ReadMemo<Rc<Leaf>>>,
     deps: HashMap<i64, HashSet<String>>,
     // Embedded fragment watches also pin their backing record/root field for GC.
     backing_keys: HashMap<i64, String>,
@@ -152,7 +155,8 @@ impl Owner {
                     &self.plans,
                 )?);
                 if c.last {
-                    let stage = self.stage.take().expect("stage checked above");
+                    let mut stage = self.stage.take().expect("stage checked above");
+                    stage.cache.keep_unchanged_stamps(&self.cache);
                     #[cfg(not(target_family = "wasm"))]
                     stage.input.release_unselected(&scope);
                     self.cache = stage.cache;
@@ -167,15 +171,31 @@ impl Owner {
         let vars = c.vars.as_ref();
         Ok({
             let scope = Scope::new(&self.callbacks, &self.counts);
-            let result = self.runtime.read_operation_from_cache(
-                &self.cache,
-                &c.name,
-                c.anchor.as_deref(),
-                vars,
-                &scope,
-                &self.plans,
-            )?;
+            // Items are only worth keeping for a watch that already has a result
+            // and is being read again.
+            let result = match self.memos.get_mut(&c.watch) {
+                Some(memo) => self.runtime.read_operation_reusing(
+                    &self.cache,
+                    &c.name,
+                    c.anchor.as_deref(),
+                    vars,
+                    &scope,
+                    &self.plans,
+                    memo,
+                )?,
+                None => self.runtime.read_operation_from_cache(
+                    &self.cache,
+                    &c.name,
+                    c.anchor.as_deref(),
+                    vars,
+                    &scope,
+                    &self.plans,
+                )?,
+            };
             let complete = result.missing_refs.is_empty();
+            if c.watch != 0 && complete {
+                self.memos.entry(c.watch).or_default();
+            }
             if c.watch != 0 {
                 let mut deps = result.used_refs;
                 deps.extend(result.missing_refs);
@@ -233,6 +253,7 @@ impl Owner {
                 Value::Null
             }
             "unwatch" => {
+                self.memos.remove(&c.watch);
                 self.embedded_anchors.remove(&c.watch);
                 self.tracker.unsubscribe(self.backing_keys.remove(&c.watch));
                 if let Some(d) = self.deps.remove(&c.watch) {
@@ -299,6 +320,7 @@ fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
         backing_keys: Default::default(),
         embedded_anchors: Default::default(),
         plans: Default::default(),
+        memos: Default::default(),
         tracker: SubscriptionTracker::new(Duration::from_millis(grace)),
         counts: Rc::default(),
         callbacks,
