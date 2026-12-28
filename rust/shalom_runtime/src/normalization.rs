@@ -146,7 +146,8 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
     fn restore_snapshot(self) {
         for (key, previous) in self.snapshot {
             if let Some(record) = previous {
-                self.cache.insert(key, record);
+                let stamp = self.stamps.get(&key).copied();
+                self.cache.restore(key, record, stamp);
             } else {
                 self.cache.remove(&key);
             }

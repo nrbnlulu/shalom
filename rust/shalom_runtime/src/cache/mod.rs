@@ -185,6 +185,15 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
         self.entries.insert(key, Entry::new(record));
     }
 
+    /// Put back a record as it was, stamp included.
+    pub(crate) fn restore(&mut self, key: CacheKey, record: CacheRecord<S>, stamp: Option<u64>) {
+        let mut entry = Entry::new(record);
+        if let Some(stamp) = stamp {
+            entry.stamp = stamp;
+        }
+        self.entries.insert(key, entry);
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<CacheRecord<S>> {
         self.entries.remove(key).map(|entry| entry.record)
     }

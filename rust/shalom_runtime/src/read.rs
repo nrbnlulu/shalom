@@ -661,6 +661,7 @@ impl<'a, S: ShalomCacheValue, O: KeepOutput<S>> CacheReader<'a, S, O> {
         plans: &SelectionPlans,
         memo: &mut ReadMemo<O::Kept>,
     ) -> anyhow::Result<ReadResult<O::Value>> {
+        memo.bind_variables(self.variables);
         let mut items = Memoized::new(memo, &self.output);
         let reuse = Reuse {
             items: RefCell::new(&mut items),
@@ -676,6 +677,7 @@ impl<'a, S: ShalomCacheValue, O: KeepOutput<S>> CacheReader<'a, S, O> {
         plans: &SelectionPlans,
         memo: &mut ReadMemo<O::Kept>,
     ) -> anyhow::Result<ReadResult<O::Value>> {
+        memo.bind_variables(self.variables);
         let mut items = Memoized::new(memo, &self.output);
         let reuse = Reuse {
             items: RefCell::new(&mut items),

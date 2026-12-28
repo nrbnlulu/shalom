@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use serde_json::{Map, Value};
+
 use crate::json_value::{JsonOutput, SerdeOutput, ShalomCacheValue};
 use crate::selection::SelectionPlan;
 
@@ -53,9 +55,11 @@ struct Entry<K> {
     sources: Rc<ItemSources>,
 }
 
-/// The list items of one watcher's previous result. Use a separate memo for
-/// each combination of operation or fragment, variables and anchor.
+/// The list items of one watcher's previous result, meant to be kept for as
+/// long as the watcher. Items are forgotten when the variables change.
 pub struct ReadMemo<K> {
+    /// What the items were read with; field arguments can depend on it.
+    variables: Option<Map<String, Value>>,
     previous: HashMap<ItemKey, Entry<K>>,
     current: HashMap<ItemKey, Entry<K>>,
 }
@@ -63,6 +67,7 @@ pub struct ReadMemo<K> {
 impl<K> Default for ReadMemo<K> {
     fn default() -> Self {
         Self {
+            variables: None,
             previous: HashMap::new(),
             current: HashMap::new(),
         }
@@ -70,6 +75,13 @@ impl<K> Default for ReadMemo<K> {
 }
 
 impl<K> ReadMemo<K> {
+    pub(crate) fn bind_variables(&mut self, variables: Option<&Map<String, Value>>) {
+        if self.variables.as_ref() != variables {
+            self.current.clear();
+            self.variables = variables.cloned();
+        }
+    }
+
     fn retain_item(&mut self, key: &ItemKey) {
         if let Some(entry) = self.previous.remove(key) {
             let sources = Rc::clone(&entry.sources);

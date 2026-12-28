@@ -331,6 +331,21 @@ fn one_changed_entity_rebuilds_only_the_items_that_use_it() {
     // Nothing is rebuilt, the shared tag included.
     assert_eq!(h.check("an identical sliced write"), 100);
 
+    // The `false` fails the upsert after it has renamed the shared tag.
+    let mut invalid = alert(&mut r, 5);
+    invalid["tags"] = json!([{"id": "common", "name": "renamed"}, false]);
+    let failed = h.registry.upsert_list_item(
+        &mut h.cache,
+        "Q",
+        &["alerts".to_string()],
+        None,
+        Some(&h.vars),
+        &invalid,
+        &h.plans,
+    );
+    assert!(failed.is_err());
+    assert_eq!(h.check("a rolled back upsert"), 100);
+
     let mut item = alert(&mut r, 5);
     item["level"] = json!(2);
     item["source"]["unit"] = json!({"id": "own5", "name": "n"});
@@ -347,4 +362,39 @@ fn one_changed_entity_rebuilds_only_the_items_that_use_it() {
         .unwrap()
         .insert("name".into(), CacheValue::Scalar(json!("renamed")));
     assert_eq!(h.check("one nested entity edit"), 100);
+}
+
+#[test]
+fn changed_variables_are_not_answered_from_the_memo() {
+    let registry = CacheRegistry::from_schema(
+        "type Query { items: [Item!]! } type Item { id: ID!, label(lang: String!): String! }",
+    )
+    .unwrap();
+    registry
+        .register_operation("query Q($lang: String!) { items { id label(lang: $lang) } }")
+        .unwrap();
+    let mut cache: NormalizedCache = NormalizedCache::new();
+    let plans = SelectionPlans::default();
+    let mut memo = ReadMemo::default();
+    let vars = |lang: &str| Map::from_iter([("lang".to_string(), json!(lang))]);
+    for lang in ["en", "fr"] {
+        let data = json!({"items": [{"id": "1", "label": lang}]});
+        registry
+            .write_operation_to_cache(&mut cache, "Q", None, Some(&vars(lang)), &data, &plans)
+            .unwrap();
+    }
+    for lang in ["en", "en", "fr", "en"] {
+        let result = registry
+            .read_operation_reusing(
+                &cache,
+                "Q",
+                None,
+                Some(&vars(lang)),
+                SerdeOutput,
+                &plans,
+                &mut memo,
+            )
+            .unwrap();
+        assert_eq!(result.data["items"][0]["label"], json!(lang));
+    }
 }
