@@ -908,7 +908,7 @@ class _WorkerClient extends ShalomRuntimeClient {
   }) => writeJsonOperation(
     name: data.operation$Name(),
     data: data.toJson(),
-    variables: _snapshotValue(variables)?.toJsonValue() as JsonObject?,
+    variables: variables?.toJsonValue() as JsonObject?,
   );
 
   @override
@@ -956,14 +956,14 @@ class _WorkerClient extends ShalomRuntimeClient {
   );
 
   /// A target is the list itself; only its address needs to cross isolates.
-  static ShalomListRef<Object?>? _address(ShalomListRef<Object?>? target) =>
+  ShalomListRef<Object?>? _address(ShalomListRef<Object?>? target) =>
       target == null
       ? null
       : ShalomListRef<Object?>(
           items: const [],
           operation: OperationRef(
             operationName: target.operation.operationName,
-            variables: _snapshotValue(target.operation.variables),
+            variables: _ownedValue(target.operation.variables),
           ),
           path: target.path,
           parentId: target.parentId,
