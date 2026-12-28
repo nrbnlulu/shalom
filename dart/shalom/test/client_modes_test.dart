@@ -1,13 +1,18 @@
+@TestOn('vm')
+library;
+
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:shalom/shalom.dart';
 import 'package:shalom/testing.dart';
 import 'package:test/test.dart';
 
 const _schema = '''
+scalar Upload
 type Query { user: User! item(id: ID!): User! users: [User!]! }
-type Mutation { rename(name: String!): User! }
+type Mutation { rename(name: String!): User! attach(file: Upload!): User! }
 type User { id: ID!, name: String! }
 ''';
 
@@ -54,6 +59,7 @@ class _Link extends GraphQLLink {
   final requests = <String>[];
   String name = 'Ada';
   Object? failure;
+  GraphQLResponse<GraphQLLinkPayload>? response;
   bool silent = false;
   int cancelled = 0;
 
@@ -69,7 +75,19 @@ class _Link extends GraphQLLink {
       ).stream;
     }
     if (failure case final failure?) return Stream.error(failure);
+    if (response case final response?) return Stream.value(response);
     final data = switch (request.opName) {
+      // Resolving the upload only works where it was registered.
+      'Attach' => {
+        'rename': {
+          'id': '1',
+          'name': ShalomMultipartRequest.fromRequest(request)
+              .files
+              .values
+              .single
+              .filename,
+        },
+      },
       'GetUsers' => {
         'users': [
           {'id': '1', 'name': name},
@@ -91,6 +109,13 @@ class _Link extends GraphQLLink {
       ),
     );
   }
+}
+
+class _PortError implements Exception {
+  _PortError(this.port);
+  final ReceivePort port;
+  @override
+  String toString() => 'socket closed';
 }
 
 class _Watcher {
@@ -253,6 +278,31 @@ void _clientTests({required bool worker}) {
     final response = watcher.events.single as LinkExceptionResponse<_Data>;
     final error = response.errors.single as ShalomTransportException;
     expect(error.code, 'OFFLINE');
+  });
+
+  test('keeps the message of an error that cannot cross isolates', () async {
+    final port = ReceivePort();
+    addTearDown(port.close);
+    link.response = LinkExceptionResponse([_PortError(port)]);
+    final watcher = _Watcher(_watchUser(client));
+    await _until(() => watcher.events.isNotEmpty);
+    final response = watcher.events.single as LinkExceptionResponse<_Data>;
+    expect('${response.errors.single}', contains('socket closed'));
+  });
+
+  test('sends a file upload from the calling isolate', () async {
+    client.registerOperation(
+      document: r'mutation Attach($file: Upload!) { rename: attach(file: $file) { id name } }',
+    );
+    final upload = ShalomUpload(filename: 'a.txt', bytes: [1, 2, 3]);
+    addTearDown(upload.dispose);
+    final response = await client.mutate<_Data>(
+      name: 'Attach',
+      jsonVariables: {'file': upload.toJson()},
+      decoder: _Data.decode,
+      jsonDecoder: _Data.new,
+    );
+    expect((response as GraphQLData<_Data>).data.name, 'a.txt');
   });
 
   test('delivers a decoder failure as the same type of error', () async {

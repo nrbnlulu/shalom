@@ -170,8 +170,20 @@ class _WorkerHost {
         unawaited(controller?.close());
       case _Call(:final id):
         _calls.remove(id)?.completeError(error, stack);
-      case _LinkEvent(:final id):
-        _post(_LinkFailed(id, '$error'));
+      case _LinkEvent(:final id, :final response):
+        // A link's own error object may not be sendable; its text always is.
+        if (response case LinkExceptionResponse(:final errors)) {
+          _post(
+            _LinkEvent(
+              id,
+              LinkExceptionResponse([
+                for (final cause in errors) Exception('$cause'),
+              ]),
+            ),
+          );
+        } else {
+          _post(_LinkFailed(id, Exception('$error')));
+        }
       case _LinkFailed(:final id, error: final cause):
         _post(_LinkFailed(id, Exception('$cause')));
       default:
