@@ -98,6 +98,26 @@ struct Entry<S> {
     stamp: u64,
 }
 
+/// Stricter than `==`, which calls `-0.0` and `0.0` equal.
+fn same_record<S: ShalomCacheValue>(left: &CacheRecord<S>, right: &CacheRecord<S>) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .all(|(key, value)| right.get(key).is_some_and(|other| same_value(value, other)))
+}
+
+fn same_value<S: ShalomCacheValue>(left: &CacheValue<S>, right: &CacheValue<S>) -> bool {
+    match (left, right) {
+        (CacheValue::Scalar(left), CacheValue::Scalar(right)) => left.same_list_item(right),
+        (CacheValue::List(left), CacheValue::List(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(l, r)| same_value(l, r))
+        }
+        (CacheValue::Object(left), CacheValue::Object(right)) => same_record(left, right),
+        (CacheValue::Ref(left), CacheValue::Ref(right)) => left == right,
+        _ => false,
+    }
+}
+
 /// Stamps are unique across caches, so equal stamps mean the same contents
 /// even after a cache is replaced by an earlier clone of itself.
 fn next_stamp() -> u64 {
@@ -209,7 +229,7 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
         for (key, entry) in &mut self.entries {
             if let Some(old) = previous.entries.get(key)
                 && entry.stamp != old.stamp
-                && entry.record == old.record
+                && same_record(&entry.record, &old.record)
             {
                 entry.stamp = old.stamp;
             }
@@ -220,7 +240,7 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
     /// write left the record that way.
     pub(crate) fn keep_stamp(&mut self, key: &str, previous: &CacheRecord<S>, stamp: u64) {
         if let Some(entry) = self.entries.get_mut(key)
-            && entry.record == *previous
+            && same_record(&entry.record, previous)
         {
             entry.stamp = stamp;
         }

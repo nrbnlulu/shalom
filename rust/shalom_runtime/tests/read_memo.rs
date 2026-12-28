@@ -398,3 +398,40 @@ fn changed_variables_are_not_answered_from_the_memo() {
         assert_eq!(result.data["items"][0]["label"], json!(lang));
     }
 }
+
+/// `-0.0 == 0.0`, yet a full read tells them apart.
+#[test]
+fn a_change_of_float_sign_is_not_reused() {
+    let registry = CacheRegistry::from_schema(
+        "type Query { items: [Item!]! } type Item { id: ID!, value: Float! }",
+    )
+    .unwrap();
+    registry
+        .register_operation("query Q { items { id value } }")
+        .unwrap();
+    for sliced in [false, true] {
+        let mut cache: NormalizedCache = NormalizedCache::new();
+        let plans = SelectionPlans::default();
+        let mut memo = ReadMemo::default();
+        for value in [-0.0_f64, -0.0, 0.0] {
+            let data = json!({"items": [{"id": "1", "value": value}]});
+            if sliced {
+                let mut stage = cache.clone();
+                registry
+                    .write_operation_window(&mut stage, "Q", None, &data, 0..1, &plans)
+                    .unwrap();
+                stage.keep_unchanged_stamps(&cache);
+                cache = stage;
+            } else {
+                registry
+                    .write_operation_to_cache(&mut cache, "Q", None, None, &data, &plans)
+                    .unwrap();
+            }
+            let result = registry
+                .read_operation_reusing(&cache, "Q", None, None, SerdeOutput, &plans, &mut memo)
+                .unwrap();
+            let read = result.data["items"][0]["value"].as_f64().unwrap();
+            assert_eq!(read.to_bits(), value.to_bits(), "sliced: {sliced}");
+        }
+    }
+}

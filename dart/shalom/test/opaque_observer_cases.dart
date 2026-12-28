@@ -144,7 +144,8 @@ void opaqueObserverCases() {
           await events.moveNext().timeout(const Duration(seconds: 3)),
           isTrue,
         );
-        return (events.current as GraphQLData<_TestData>).data['chatRoom']['messages']
+        return (events.current as GraphQLData<_TestData>)
+                .data['chatRoom']['messages']
             as List;
       }
 
@@ -170,7 +171,9 @@ void opaqueObserverCases() {
       for (var attempt = 0; attempt < 2; attempt++) {
         await expectLater(client.rollbackOptimistic(id), throwsStateError);
         expect(
-          (await client.readJsonOperation(name: 'Messages'))!['chatRoom']['messages'],
+          (await client.readJsonOperation(
+            name: 'Messages',
+          ))!['chatRoom']['messages'],
           [
             {'id': '1', 'text': 'Accepted'},
           ],
@@ -305,6 +308,69 @@ void opaqueObserverCases() {
 
     await events.cancel();
   });
+
+  test('an item too deep to freeze does not fail an incomplete read', () async {
+    // Each level is a list and an object, so these nest twice as deep.
+    const depth = 70;
+    final client = create(
+      _NeverLink(),
+      schema: '''
+      type Query { rows: [Row!]! }
+      type Row { id: ID!, node: Node, unit: Unit! }
+      type Node { child: [Node!] }
+      type Unit { id: ID! }
+      ''',
+    );
+    if (!client.usesOpaqueCache) return;
+    client.registerOperation(
+      document:
+          'query Rows { rows { id unit { id } node ${'{ child ' * depth}'
+          '{ __typename }${' }' * depth} } }',
+    );
+    JsonObject row(String id, Object? node) => {
+      'id': id,
+      'unit': {'id': 'u$id'},
+      'node': node,
+    };
+    await client.writeJsonOperation(
+      name: 'Rows',
+      data: {
+        'rows': [row('1', null), row('2', null)],
+      },
+    );
+    final errors = <Object>[];
+    final events = client
+        .request<_TestData>(
+          name: 'Rows',
+          executionPolicy: .cacheFirst,
+          decoder: _tdJson,
+          jsonDecoder: _TestData.new,
+        )
+        .listen((_) {}, onError: errors.add);
+    addTearDown(events.cancel);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // The result is now incomplete, so it is never published.
+    await client.delete('u2');
+    Object? node = {'__typename': 'Node', 'child': <Object>[]};
+    for (var level = 0; level < depth; level++) {
+      node = {
+        '__typename': 'Node',
+        'child': [node],
+      };
+    }
+    expect(
+      client.upsertJsonListItem(
+        name: 'Rows',
+        path: ['rows'],
+        item: row('1', node),
+      ),
+      isTrue,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(errors, isEmpty);
+    await events.cancel();
+    // Native writes reject input this deep before anything can be read.
+  }, testOn: 'browser');
 
   test('back-to-back one-shot reads leave event turns for input', () async {
     final client = create(_NeverLink());

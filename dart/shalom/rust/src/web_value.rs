@@ -216,8 +216,8 @@ impl JsonOutput<Scalar> for &Scope<'_> {
 impl KeepOutput<Scalar> for &Scope<'_> {
     type Kept = Rc<Leaf>;
     fn keep(&self, value: Handle) -> Result<(Handle, Option<Rc<Leaf>>)> {
-        // "retain" freezes and boxes the value behind a slot.
-        let boxed = call(self.host, "retain", &value.into(), &JsValue::NULL)?;
+        // "keep" freezes and boxes the value behind a slot, if it can.
+        let boxed = call(self.host, "keep", &value.into(), &JsValue::NULL)?;
         if boxed.is_null() || boxed.is_undefined() {
             return Ok((value, None));
         }
