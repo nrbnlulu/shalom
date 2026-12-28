@@ -153,8 +153,11 @@ cargo build --release -j2 -p shalom_ffi
 lib="$PWD/target/release/libshalom_ffi.so"
 CARGO_BUILD_JOBS=2 cargo test -j2 -p shalom_dart_codegen --test usecases_test test_updateable_dart -- --test-threads=2
 cd rust/shalom_dart_codegen/dart_tests
-dart compile exe test/updateable/benchmark.dart -o "$TMPDIR/alerts-bench"
-"$TMPDIR/alerts-bench" "$lib" 40
+bench_parent=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+mkdir -p "$bench_parent"
+bench_dir=$(mktemp -d "$bench_parent/shalom-bench.XXXXXX")
+dart compile exe test/updateable/benchmark.dart -o "$bench_dir/alerts-bench"
+"$bench_dir/alerts-bench" "$lib" 40
 ```
 
 ## Dart client CI measurements

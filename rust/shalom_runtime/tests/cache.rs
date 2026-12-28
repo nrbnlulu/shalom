@@ -3118,13 +3118,15 @@ async fn reregistered_unwrapped_operation_observes_status_changes() {
     "#;
     let fragment = "fragment RecordingFields on Recording @observe { id status }";
     let source = format!(
-        "{fragment} query Recordings @observe {{ recordings {{ ...RecordingFields @unwrap }} }}"
+        "{fragment} query Recordings @observe @updateable {{ recordings {{ ...RecordingFields @unwrap }} }}"
     );
     let (_, parsed) = build_ctx(schema, &source);
     // Codegen registers this parsed SDL, separately from the fragment.
     assert!(parsed.op_sdl.contains("@unwrap"));
+    assert!(parsed.op_sdl.contains("@updateable"));
     assert!(!parsed.query.contains("@unwrap"));
     assert!(!parsed.query.contains("@observe"));
+    assert!(!parsed.query.contains("@updateable"));
 
     let runtime = ShalomRuntime::init(schema, vec![], Default::default()).unwrap();
     runtime.register_fragment(fragment).unwrap();
@@ -3132,6 +3134,7 @@ async fn reregistered_unwrapped_operation_observes_status_changes() {
         .register_operation(&parsed.op_sdl.replacen('{', "@observe {", 1))
         .unwrap();
     let operation = runtime.operation_by_name("Recordings").unwrap();
+    assert!(operation.updateable);
     let id = runtime.create_operation_subscription(
         operation.clone(),
         None,

@@ -330,7 +330,8 @@ impl Owner {
                             .checkpoint
                             .as_ref()
                             .ok_or_else(|| anyhow!("No checkpoint"))?
-                            .clone()
+                            .clone();
+                        self.indexes.clear();
                     }
                     2 => self.checkpoint = None,
                     _ => bail!("Invalid checkpoint"),

@@ -212,7 +212,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
         previous != null &&
         previous.length == 1 &&
         previous.values.single is SnapshotList;
-    final raw = _command(
+    var raw = _command(
       'read',
       name: group.name,
       vars: group.variables,
@@ -240,14 +240,18 @@ final class _OpaqueCache implements OpaqueCacheApi {
       // A structural fallback can re-project previously patched rows because
       // Rust's full-read memo still holds the last full snapshot. Preserve
       // equal rows in place so the next update keeps their typed identities.
-      if (patch && previous != null && raw is JsonObject) {
-        for (final field in raw.entries) {
-          final old = previous[field.key];
-          final next = field.value;
-          if (old is! SnapshotList || next is! List) continue;
-          for (var i = 0; i < old.length && i < next.length; i++) {
-            if (equalCacheValues(old[i], next[i])) next[i] = old[i];
-          }
+      if (requestPatch && raw is JsonObject) {
+        final field = previous.entries.single;
+        final old = field.value as SnapshotList<Object?>;
+        final next = raw[field.key];
+        if (next is List) {
+          final rows = List<Object?>.generate(next.length, (i) {
+            final item = next[i];
+            return i < old.length && equalCacheValues(old[i], item)
+                ? old[i]
+                : item;
+          }, growable: false);
+          raw = {...raw, field.key: rows};
         }
       }
       snapshot = _project(raw, freeze: true) as JsonObject?;
@@ -617,15 +621,15 @@ final class _OpaqueCache implements OpaqueCacheApi {
       changes();
     } finally {
       _batch = false;
-    }
-    _enter();
-    try {
-      // Refreshing can retire a deleted fragment and remove it from _byId.
-      for (final group in _byId.values.toList()) {
-        _refreshListeners(group, compare: true);
+      _enter();
+      try {
+        // Refresh even when replay throws after restoring the checkpoint.
+        for (final group in _byId.values.toList()) {
+          _refreshListeners(group, compare: true);
+        }
+      } finally {
+        _busy = false;
       }
-    } finally {
-      _busy = false;
     }
   }
 
@@ -634,8 +638,15 @@ final class _OpaqueCache implements OpaqueCacheApi {
     _finishPending();
     _enter();
     try {
-      if (action == 1) _revision++;
       _command('checkpoint', watch: action);
+      if (action == 1) {
+        _revision++;
+        if (!_batch) {
+          for (final group in _byId.values.toList()) {
+            _refreshListeners(group, compare: true);
+          }
+        }
+      }
     } finally {
       _busy = false;
     }
