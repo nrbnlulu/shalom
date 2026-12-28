@@ -63,6 +63,40 @@ a standalone Dart package requires publishing its matching Rust crate versions
 first; the registry build cannot use workspace-only patches. Native binaries
 and browser modules must match the Dart package's cache ABI.
 
+## Worker isolate
+
+On native platforms the client can run the cache and typed decoding in a second
+isolate, so large or frequent cache updates do not block the UI:
+
+```dart
+final client = ShalomRuntimeClient.create(
+  schemaSdl: schema,
+  link: link,
+  useWorkerIsolate: true,
+);
+```
+
+It is off by default and ignored on the web. The link stays on the calling
+isolate. Each client starts its own worker, which `dispose` stops.
+
+Check these before turning it on:
+
+- Decoders and the values they return are sent between isolates. They must be
+  sendable, and a decoder cannot change state that your UI reads.
+- Statics set up at run time, such as a custom scalar configured in `main`, are
+  not set in the worker. Custom scalars declared as constants or top-level
+  finals work as usual.
+- `upsertJsonListItem` and `opaqueCacheStats` throw. Use
+  `upsertJsonListItemAsync` and `getOpaqueCacheStats`, which work with and
+  without a worker.
+- Registration errors arrive as uncaught asynchronous errors instead of being
+  thrown by `registerOperation`.
+- Every result is copied between isolates, so unchanged items are not
+  `identical` from one result to the next.
+
+The work moves to another core; it does not get smaller. Total CPU use goes up,
+and a single cache write takes longer to complete.
+
 ## Web setup
 
 Shalom's Rust runtime runs as WebAssembly in the browser. Use Flutter's

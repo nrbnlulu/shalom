@@ -19,10 +19,11 @@ class _OwnerWrite {
 /// Network subscriptions and timers deliver to this isolate. The FRB
 /// runtime supplies the schema/operation registry only; it receives no writes.
 class ShalomRuntimeClient implements OptimisticLeaseOwner {
-  final rs_runtime.RuntimeHandle _handle;
+  late final rs_runtime.RuntimeHandle _handle;
   final GraphQLLink _link;
   bool _disposed = false;
   static OpaqueCacheLibrary? _opaqueCacheLibrary;
+  static String? _nativeLibPath;
 
   /// Initialize the Flutter-Rust bridge. On web, serve the Shalom module at
   /// `pkg/shalom_ffi.js` and `pkg/shalom_ffi_bg.wasm` relative to the app's base
@@ -44,6 +45,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     String? nativeLibPath,
     rs_runtime.LogLevel? logLevel,
   }) async {
+    _nativeLibPath = nativeLibPath;
     _opaqueCacheLibrary = await initializeRuntimeLibrary(nativeLibPath);
     if (logLevel != null) {
       rs_runtime.setLogLevel(level: logLevel);
@@ -61,15 +63,42 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   /// GC sweep interval or retention grace period).
   ///
   /// All clients use the opaque-value cache: FFI on native and JS/Wasm interop on web.
+  ///
+  /// [useWorkerIsolate] keeps the cache and typed decoding in a second isolate,
+  /// so cache work does not block this one. [link] stays here. Ignored on the
+  /// web. With it on:
+  ///
+  /// * decoders and the values they return must be sendable between isolates,
+  ///   and a decoder cannot change state that this isolate reads;
+  /// * statics set up at run time, such as a custom scalar configured in
+  ///   `main`, are not set in the worker;
+  /// * registration errors arrive as uncaught asynchronous errors;
+  /// * [upsertJsonListItem] and [opaqueCacheStats] throw, so use
+  ///   [upsertJsonListItemAsync] and [getOpaqueCacheStats];
+  /// * every result is copied to this isolate, so items that did not change are
+  ///   not `identical` between two results.
+  ///
+  /// Call [dispose] to stop the worker.
   static ShalomRuntimeClient create({
     required String schemaSdl,
     rs_runtime.RuntimeConfigInput? config,
     required GraphQLLink link,
     rs_runtime.LogLevel? logLevel,
+    bool useWorkerIsolate = false,
   }) {
     final library = _opaqueCacheLibrary;
     if (library == null) {
       throw StateError('Call initFlutterRustBridge before creating a client');
+    }
+    if (useWorkerIsolate && workersSupported) {
+      return _WorkerClient(
+        link,
+        _Boot(
+          schemaSdl: schemaSdl,
+          config: config,
+          nativeLibPath: _nativeLibPath,
+        ),
+      );
     }
     final handle = rs_runtime.initRuntime(schemaSdl: schemaSdl, config: config);
     return ShalomRuntimeClient._(handle, link, library, config);
@@ -77,7 +106,8 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
 
   bool get usesOpaqueCache => true;
   Map<String, int> get opaqueCacheStats => _cache.stats();
-  final OpaqueCacheLibrary _library;
+  Future<Map<String, int>> getOpaqueCacheStats() async => opaqueCacheStats;
+  late final OpaqueCacheLibrary _library;
   final rs_runtime.RuntimeConfigInput? _config;
   late OpaqueCacheApi _cache;
   late final Timer _gc;
@@ -89,7 +119,17 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   final _readWork = Stopwatch();
   Future<void>? _readBreak;
 
-  ShalomRuntimeClient._(this._handle, this._link, this._library, this._config) {
+  /// For a client whose cache lives in another isolate.
+  ShalomRuntimeClient._remote(this._link) : _config = null;
+
+  ShalomRuntimeClient._(
+    rs_runtime.RuntimeHandle handle,
+    this._link,
+    OpaqueCacheLibrary library,
+    this._config,
+  ) {
+    _handle = handle;
+    _library = library;
     _cache = _open();
     _gc = _scheduleGc(
       WeakReference(this),
@@ -317,6 +357,23 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     }
     return present;
   }
+
+  /// [upsertJsonListItem] for code that must also work with a worker isolate.
+  Future<bool> upsertJsonListItemAsync({
+    ShalomListRef<Object?>? target,
+    String? name,
+    List<String>? path,
+    String? parentId,
+    required JsonObject item,
+    JsonObject? variables,
+  }) async => upsertJsonListItem(
+    target: target,
+    name: name,
+    path: path,
+    parentId: parentId,
+    item: item,
+    variables: variables,
+  );
 
   Future<void> _writeAsync(
     String name,

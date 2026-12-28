@@ -24,6 +24,12 @@ class CacheProxy {
     required JsonObject item,
   }) => _client.upsertJsonListItem(target: target, item: item);
 
+  /// [upsertJsonListItem] for code that must also work with a worker isolate.
+  Future<bool> upsertJsonListItemAsync({
+    required ShalomListRef<Object?> target,
+    required JsonObject item,
+  }) => _client.upsertJsonListItemAsync(target: target, item: item);
+
   /// Read the current cache for operation [name].
   ///
   /// Returns `null` when the data is absent or incomplete (missing refs).

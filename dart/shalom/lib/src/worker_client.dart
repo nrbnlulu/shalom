@@ -1,0 +1,886 @@
+part of 'runtime_client.dart';
+
+typedef _Open = Stream<GraphQLResponse<Object?>> Function(
+  ShalomRuntimeClient client,
+);
+typedef _Run = Future<Object?> Function(ShalomRuntimeClient client);
+typedef _LinkResponse = GraphQLResponse<GraphQLLinkPayload>;
+
+// ---- UI -> worker ----
+
+class _Boot {
+  const _Boot({
+    required this.schemaSdl,
+    required this.config,
+    required this.nativeLibPath,
+  });
+  final String schemaSdl;
+  final rs_runtime.RuntimeConfigInput? config;
+  final String? nativeLibPath;
+}
+
+/// Build a stream now, to be listened to by a later [_Watch].
+class _Prepare {
+  const _Prepare(this.id, this.open);
+  final int id;
+  final _Open open;
+}
+
+class _Watch {
+  const _Watch(this.id, [this.open]);
+  final int id;
+
+  /// Absent for a prepared stream.
+  final _Open? open;
+}
+
+class _Unwatch {
+  const _Unwatch(this.id);
+  final int id;
+}
+
+class _Call {
+  const _Call(this.id, this.run);
+  final int id;
+  final _Run run;
+}
+
+class _LinkEvent {
+  const _LinkEvent(this.id, this.response);
+  final int id;
+  final _LinkResponse response;
+}
+
+class _LinkFailed {
+  const _LinkFailed(this.id, this.error);
+  final int id;
+  final Object error;
+}
+
+class _LinkDone {
+  const _LinkDone(this.id);
+  final int id;
+}
+
+class _Shutdown {
+  const _Shutdown();
+}
+
+// ---- worker -> UI ----
+
+class _Value {
+  const _Value(this.id, this.response);
+  final int id;
+  final GraphQLResponse<Object?> response;
+}
+
+class _WatchError {
+  const _WatchError(this.id, this.error, this.stack);
+  final int id;
+  final Object error;
+  final String stack;
+}
+
+class _WatchDone {
+  const _WatchDone(this.id);
+  final int id;
+}
+
+class _Reply {
+  const _Reply(this.id, this.value, [this.error, this.stack]);
+  final int id;
+  final Object? value;
+  final Object? error;
+  final String? stack;
+}
+
+class _LinkRequest {
+  const _LinkRequest(this.id, this.request, this.headers);
+  final int id;
+  final Request request;
+  final HeadersType? headers;
+}
+
+class _LinkCancel {
+  const _LinkCancel(this.id);
+  final int id;
+}
+
+class _Stopped {
+  const _Stopped();
+}
+
+/// The UI side of the worker isolate.
+class _WorkerHost {
+  _WorkerHost(_Boot boot, this._link) {
+    _start =
+        startWorker(
+          _runWorker,
+          onMessage: _receive,
+          onError: Zone.current.handleUncaughtError,
+          onExit: _exited,
+        ).then((worker) {
+          final send = _send = worker.$1;
+          send(boot);
+          _queued.forEach(_deliver);
+          _queued.clear();
+          return worker;
+        });
+    unawaited(_start.then<void>((_) {}, onError: (Object e) => _exited('$e')));
+  }
+
+  final GraphQLLink _link;
+  late final Future<(ChannelSend, void Function())> _start;
+  final _watches = <int, StreamController<Object?>>{};
+  final _calls = <int, Completer<Object?>>{};
+  final _links = <int, StreamSubscription<_LinkResponse>>{};
+  final _stopped = Completer<void>();
+  int _next = 1;
+  bool _closed = false;
+  Object? _failure;
+
+  ChannelSend? _send;
+  final _queued = <Object>[];
+
+  /// Whether messages are copied to the worker as soon as they are posted.
+  bool get ready => _send != null;
+
+  /// Messages keep their order, including those posted before the worker is up.
+  void _post(Object message) {
+    if (ready) {
+      _deliver(message);
+    } else {
+      _queued.add(message);
+    }
+  }
+
+  void _deliver(Object message) {
+    try {
+      _send!(message);
+    } catch (error, stack) {
+      _unsendable(message, error, stack);
+    }
+  }
+
+  void _unsendable(Object message, Object error, StackTrace stack) {
+    switch (message) {
+      case _Watch(:final id) || _Prepare(:final id):
+        final controller = _watches.remove(id);
+        controller?.addError(error, stack);
+        unawaited(controller?.close());
+      case _Call(:final id):
+        _calls.remove(id)?.completeError(error, stack);
+      case _LinkEvent(:final id):
+        _post(_LinkFailed(id, '$error'));
+      case _LinkFailed(:final id, error: final cause):
+        _post(_LinkFailed(id, Exception('$cause')));
+      default:
+        Zone.current.handleUncaughtError(error, stack);
+    }
+  }
+
+  /// [eagerly] builds the stream in the worker at call time rather than on
+  /// listen, for calls that depend on what is being observed at that moment.
+  Stream<GraphQLResponse<T>> watch<T>(
+    Stream<GraphQLResponse<T>> Function(ShalomRuntimeClient) open, {
+    bool eagerly = false,
+  }) {
+    final id = _next++;
+    if (eagerly && !_closed) _post(_Prepare(id, open));
+    final controller = StreamController<GraphQLResponse<T>>();
+    controller.onListen = () {
+      if (_closed || _failure != null) {
+        controller.addError(_failure ?? StateError('Client has been disposed'));
+        unawaited(controller.close());
+        return;
+      }
+      _watches[id] = controller;
+      _post(_Watch(id, eagerly ? null : open));
+    };
+    controller.onCancel = () {
+      if (_watches.remove(id) != null) _post(_Unwatch(id));
+    };
+    return controller.stream;
+  }
+
+  Future<R> call<R>(Future<R> Function(ShalomRuntimeClient) run) async {
+    if (_closed) throw StateError('Client has been disposed');
+    if (_failure case final failure?) throw failure;
+    final id = _next++;
+    final completer = _calls[id] = Completer<Object?>();
+    _post(_Call(id, run));
+    return await completer.future as R;
+  }
+
+  void _receive(Object? message) {
+    switch (message) {
+      case _Value(:final id, :final response):
+        _watches[id]?.add(response);
+      case _WatchError(:final id, :final error, :final stack):
+        _watches[id]?.addError(error, StackTrace.fromString(stack));
+      case _WatchDone(:final id):
+        unawaited(_watches.remove(id)?.close());
+      case _Reply(:final id, :final value, :final error, :final stack):
+        final completer = _calls.remove(id);
+        if (error == null) {
+          completer?.complete(value);
+        } else {
+          completer?.completeError(
+            error,
+            stack == null ? null : StackTrace.fromString(stack),
+          );
+        }
+      case _LinkRequest(:final id, :final request, :final headers):
+        try {
+          _links[id] = _link
+              .request(request: request, headers: headers)
+              .listen(
+                (response) => _post(_LinkEvent(id, _sendable(response))),
+                onError: (Object e) => _post(_LinkFailed(id, e)),
+                onDone: () {
+                  _links.remove(id);
+                  _post(_LinkDone(id));
+                },
+              );
+        } catch (e) {
+          _post(_LinkFailed(id, e));
+          _post(_LinkDone(id));
+        }
+      case _LinkCancel(:final id):
+        unawaited(_links.remove(id)?.cancel());
+      case _Stopped():
+        if (!_stopped.isCompleted) _stopped.complete();
+    }
+  }
+
+  /// Buffered responses hold a Rust handle owned by this isolate.
+  static _LinkResponse _sendable(_LinkResponse response) {
+    if (response
+        case GraphQLData(
+          data: final ParsedGraphQLLinkPayload payload,
+          :final errors,
+          :final extensions,
+        )
+        when payload.bufferedResponse != null) {
+      return GraphQLData(
+        data: ParsedGraphQLLinkPayload(response: payload.response),
+        errors: errors,
+        extensions: extensions,
+      );
+    }
+    return response;
+  }
+
+  void _exited(String? error) {
+    if (!_stopped.isCompleted) _stopped.complete();
+    final failure = StateError(error ?? 'Shalom worker isolate exited');
+    if (!_closed) _failure = failure;
+    for (final completer in _calls.values) {
+      completer.completeError(failure);
+    }
+    _calls.clear();
+    for (final controller in _watches.values.toList()) {
+      if (!_closed) controller.addError(failure);
+      unawaited(controller.close());
+    }
+    _watches.clear();
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _post(const _Shutdown());
+    // Results the worker sent before stopping are still delivered.
+    await _stopped.future;
+    for (final controller in _watches.values.toList()) {
+      unawaited(controller.close());
+    }
+    _watches.clear();
+    // Replies sent before the worker stopped have arrived by now.
+    for (final completer in _calls.values) {
+      completer.completeError(StateError('Client has been disposed'));
+    }
+    _calls.clear();
+    for (final subscription in _links.values.toList()) {
+      await subscription.cancel();
+    }
+    _links.clear();
+    try {
+      final (_, close) = await _start;
+      close();
+    } catch (_) {
+      // The worker never started; its watchers already received the error.
+    }
+  }
+}
+
+/// Stands in for the UI isolate's link inside the worker.
+class _ForwardingLink extends GraphQLLink {
+  _ForwardingLink(this._send);
+  final ChannelSend _send;
+  final open = <int, StreamController<_LinkResponse>>{};
+  int _next = 1;
+
+  @override
+  Stream<_LinkResponse> request({
+    required Request request,
+    HeadersType? headers,
+  }) {
+    final id = _next++;
+    late final StreamController<_LinkResponse> controller;
+    controller = StreamController<_LinkResponse>(
+      onListen: () {
+        open[id] = controller;
+        _send(_LinkRequest(id, request, headers));
+      },
+      onCancel: () {
+        if (open.remove(id) != null) _send(_LinkCancel(id));
+      },
+    );
+    return controller.stream;
+  }
+}
+
+Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
+  final messages = StreamIterator(inbox);
+  await messages.moveNext();
+  final boot = messages.current as _Boot;
+  await ShalomRuntimeClient.initFlutterRustBridge(
+    nativeLibPath: boot.nativeLibPath,
+  );
+  final link = _ForwardingLink(send);
+  final client = ShalomRuntimeClient.create(
+    schemaSdl: boot.schemaSdl,
+    config: boot.config,
+    link: link,
+  );
+
+  // Errors keep their type when the object can cross isolates.
+  void sendWatchError(int id, Object error, StackTrace stack) {
+    try {
+      send(_WatchError(id, error, '$stack'));
+    } catch (_) {
+      send(_WatchError(id, StateError('$error'), '$stack'));
+    }
+  }
+
+  final watches = <int, StreamSubscription<GraphQLResponse<Object?>>>{};
+  final prepared = <int, Stream<GraphQLResponse<Object?>>>{};
+  while (await messages.moveNext()) {
+    final message = messages.current;
+    if (message is _Shutdown) break;
+    switch (message) {
+      case _Prepare(:final id, :final open):
+        try {
+          prepared[id] = open(client);
+        } catch (e, st) {
+          prepared[id] = Stream.error(e, st);
+        }
+      case _Watch(:final id, :final open):
+        try {
+          final stream =
+              open?.call(client) ??
+              prepared.remove(id) ??
+              (throw StateError('The decoder could not be sent to the worker'));
+          watches[id] = stream.listen(
+            (response) {
+              try {
+                send(_Value(id, response));
+              } catch (e, st) {
+                sendWatchError(id, StateError('$e'), st);
+              }
+            },
+            onError: (Object e, StackTrace st) => sendWatchError(id, e, st),
+            onDone: () {
+              watches.remove(id);
+              send(_WatchDone(id));
+            },
+          );
+        } catch (e, st) {
+          sendWatchError(id, e, st);
+          send(_WatchDone(id));
+        }
+      case _Unwatch(:final id):
+        unawaited(watches.remove(id)?.cancel());
+      case _Call(:final id, :final run):
+        unawaited(
+          Future.sync(() => run(client)).then(
+            (value) {
+              try {
+                send(_Reply(id, value));
+              } catch (e, st) {
+                send(_Reply(id, null, StateError('$e'), '$st'));
+              }
+            },
+            onError: (Object e, StackTrace st) {
+              try {
+                send(_Reply(id, null, e, '$st'));
+              } catch (_) {
+                send(_Reply(id, null, StateError('$e'), '$st'));
+              }
+            },
+          ),
+        );
+      case _LinkEvent(:final id, :final response):
+        link.open[id]?.add(response);
+      case _LinkFailed(:final id, :final error):
+        link.open[id]?.addError(error);
+      case _LinkDone(:final id):
+        unawaited(link.open.remove(id)?.close());
+    }
+  }
+  for (final subscription in watches.values.toList()) {
+    await subscription.cancel();
+  }
+  await client.dispose();
+  send(const _Stopped());
+  RustLib.dispose();
+}
+
+// Top-level builders keep each closure's captured state to its arguments, so it
+// can be sent to the worker.
+
+Stream<GraphQLResponse<T>> Function(ShalomRuntimeClient)
+_openRequest<T extends StreamCompat>(
+  String name,
+  ShalomJsonValue? variables,
+  T Function(ShalomJsonValue) decoder,
+  T Function(JsonObject)? jsonDecoder,
+  JsonObject? jsonVariables,
+  rs_runtime.ExecutionPolicyInput executionPolicy,
+  RetryDelay retryDelay,
+  Duration? autoRefetch,
+) =>
+    (client) => client.request<T>(
+      name: name,
+      variables: variables,
+      decoder: decoder,
+      jsonDecoder: jsonDecoder,
+      jsonVariables: jsonVariables,
+      executionPolicy: executionPolicy,
+      retryDelay: retryDelay,
+      autoRefetch: autoRefetch,
+    );
+
+Stream<GraphQLResponse<T>> Function(ShalomRuntimeClient) _openUncached<T>(
+  String name,
+  T Function(JsonObject) decoder,
+  JsonObject? variables,
+) =>
+    (client) => client.requestUncached<T>(
+      name: name,
+      decoder: decoder,
+      variables: variables,
+    );
+
+Stream<GraphQLResponse<T>> Function(ShalomRuntimeClient)
+_openFragment<T extends StreamCompat>(
+  String observableId,
+  String anchor,
+  T Function(ShalomJsonValue) decoder,
+  T Function(JsonObject)? jsonDecoder,
+) =>
+    (client) => client.subscribeToFragment<T>(
+      ref: rs_runtime.ObservedRefInput(
+        observableId: observableId,
+        anchor: anchor,
+      ),
+      decoder: decoder,
+      jsonDecoder: jsonDecoder,
+    );
+
+Stream<GraphQLResponse<T>> Function(ShalomRuntimeClient)
+_openRebind<T extends StreamCompat>(
+  BigInt subscriptionId,
+  String observableId,
+  String anchor,
+  T Function(ShalomJsonValue) decoder,
+) =>
+    (client) => client.rebindFragmentSubscription<T>(
+      subscriptionId: subscriptionId,
+      newRef: rs_runtime.ObservedRefInput(
+        observableId: observableId,
+        anchor: anchor,
+      ),
+      decoder: decoder,
+    );
+
+_Run _register(String document, {required bool fragment}) => (client) async {
+  if (fragment) {
+    client.registerFragment(document: document);
+  } else {
+    client.registerOperation(document: document);
+  }
+  return null;
+};
+
+_Run _reload(String schemaSdl) => (client) async {
+  client.reloadSchema(schemaSdl: schemaSdl);
+  return null;
+};
+
+Future<GraphQLResponse<T>> Function(ShalomRuntimeClient)
+_mutation<T extends MutationInterface>(
+  String name,
+  ShalomJsonValue? variables,
+  T Function(ShalomJsonValue) decoder,
+  T Function(JsonObject)? jsonDecoder,
+  JsonObject? jsonVariables,
+  RetryDelay retryDelay,
+) =>
+    (client) => client.mutate<T>(
+      name: name,
+      variables: variables,
+      decoder: decoder,
+      jsonDecoder: jsonDecoder,
+      jsonVariables: jsonVariables,
+      retryDelay: retryDelay,
+    );
+
+Future<T?> Function(ShalomRuntimeClient) _readOperation<T>(
+  String name,
+  T Function(ShalomJsonValue) decoder,
+  T Function(JsonObject)? jsonDecoder,
+  ShalomJsonValue? variables,
+) =>
+    (client) => client.readOperation<T>(
+      name: name,
+      decoder: decoder,
+      jsonDecoder: jsonDecoder,
+      variables: variables,
+    );
+
+Future<T?> Function(ShalomRuntimeClient) _readFragment<T>(
+  String fragmentName,
+  String entityKey,
+  T Function(ShalomJsonValue) decoder,
+  T Function(JsonObject)? jsonDecoder,
+) =>
+    (client) => client.readFragment<T>(
+      fragmentName: fragmentName,
+      entityKey: entityKey,
+      decoder: decoder,
+      jsonDecoder: jsonDecoder,
+    );
+
+_Run _readJson(String name, JsonObject? variables) =>
+    (client) => client.readJsonOperation(name: name, variables: variables);
+
+_Run _writeJson(String name, JsonObject data, JsonObject? variables) =>
+    (client) =>
+        client.writeJsonOperation(name: name, data: data, variables: variables);
+
+_Run _writeOperation(OperationInterface data, ShalomJsonValue? variables) =>
+    (client) => client.writeOperation(data: data, variables: variables);
+
+_Run _writeFragment(FragmentInterface data) =>
+    (client) => client.writeFragment(data: data);
+
+Future<bool> Function(ShalomRuntimeClient) _upsert(
+  ShalomListRef<Object?>? target,
+  String? name,
+  List<String>? path,
+  String? parentId,
+  JsonObject item,
+  JsonObject? variables,
+) =>
+    (client) => client.upsertJsonListItemAsync(
+      target: target,
+      name: name,
+      path: path,
+      parentId: parentId,
+      item: item,
+      variables: variables,
+    );
+
+Future<BigInt> Function(ShalomRuntimeClient) _optimistic(
+  String name,
+  MutationInterface data,
+) =>
+    (client) => client.writeOptimistic(name: name, data: data);
+
+_Run _rollback(BigInt writeId) =>
+    (client) => client.rollbackOptimistic(writeId);
+
+_Run _release(BigInt writeId) => (client) async {
+  client.releaseOptimistic(writeId);
+  return null;
+};
+
+Future<bool> Function(ShalomRuntimeClient) _deleteEntity(String id) =>
+    (client) => client.delete(id);
+
+Future<bool> Function(ShalomRuntimeClient) _evict(
+  String name,
+  ShalomJsonValue? variables,
+) =>
+    (client) => client.evictOperation(name: name, variables: variables);
+
+Future<Map<String, int>> Function(ShalomRuntimeClient) _cacheStats() =>
+    (client) => client.getOpaqueCacheStats();
+
+Future<List<String>> Function(ShalomRuntimeClient) _cacheKeys() =>
+    (client) => client.getCacheKeys();
+
+Future<String?> Function(ShalomRuntimeClient) _cacheEntry(String key) =>
+    (client) => client.getCacheEntry(key);
+
+Future<Map<String, int>> Function(ShalomRuntimeClient) _observerCounts() =>
+    (client) => client.getObserverCounts();
+
+Future<List<rs_runtime.ObserverInfo>> Function(ShalomRuntimeClient)
+_observerList(String? key) =>
+    (client) =>
+        key == null ? client.getAllObservers() : client.getKeyObservers(key);
+
+/// The cache is pinned to the isolate that owns its values, so the whole client
+/// lives in the worker and only the link stays here. Every public member of
+/// [ShalomRuntimeClient] that touches the cache must be overridden.
+class _WorkerClient extends ShalomRuntimeClient {
+  _WorkerClient(super.link, _Boot boot)
+    : _host = _WorkerHost(boot, link),
+      super._remote();
+
+  final _WorkerHost _host;
+
+  /// Callers may mutate [data] as soon as a write returns its future. Posting
+  /// copies it, except while the worker is still starting.
+  JsonObject _owned(JsonObject data) {
+    if (_host.ready) return data;
+    try {
+      return immutableCacheData(data);
+    } on FormatException {
+      // Too deep to copy; the cache in the worker applies its own limits.
+      return data;
+    }
+  }
+
+  @override
+  Map<String, int> get opaqueCacheStats => throw UnsupportedError(
+    'A worker client cannot answer synchronously; use getOpaqueCacheStats',
+  );
+
+  @override
+  Future<Map<String, int>> getOpaqueCacheStats() => _host.call(_cacheStats());
+
+  @override
+  void registerOperation({required String document}) =>
+      _send(_register(document, fragment: false));
+
+  @override
+  void registerFragment({required String document}) =>
+      _send(_register(document, fragment: true));
+
+  @override
+  void reloadSchema({required String schemaSdl}) => _send(_reload(schemaSdl));
+
+  /// A call with no future to report to; its error is uncaught, unless the
+  /// client was disposed before it could be answered.
+  void _send(_Run run) {
+    _live();
+    unawaited(
+      _host
+          .call(run)
+          .then<void>(
+            (_) {},
+            onError: (Object error, StackTrace stack) {
+              if (!_disposed) Zone.current.handleUncaughtError(error, stack);
+            },
+          ),
+    );
+  }
+
+  @override
+  Stream<GraphQLResponse<T>> request<T extends StreamCompat>({
+    required String name,
+    ShalomJsonValue? variables,
+    required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+    JsonObject? jsonVariables,
+    rs_runtime.ExecutionPolicyInput executionPolicy = .networkFirst,
+    RetryDelay retryDelay = const RetryDelay.inherit(),
+    Duration? autoRefetch,
+  }) => _host.watch(
+    _openRequest<T>(
+      name,
+      variables,
+      decoder,
+      jsonDecoder,
+      jsonVariables,
+      executionPolicy,
+      retryDelay,
+      autoRefetch,
+    ),
+  );
+
+  @override
+  Stream<GraphQLResponse<T>> requestUncached<T>({
+    required String name,
+    required T Function(JsonObject) decoder,
+    JsonObject? variables,
+  }) => _host.watch(_openUncached<T>(name, decoder, variables));
+
+  @override
+  Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
+    required rs_runtime.ObservedRefInput ref,
+    required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+  }) => _host.watch(
+    _openFragment<T>(ref.observableId, ref.anchor, decoder, jsonDecoder),
+  );
+
+  @override
+  Stream<GraphQLResponse<T>>
+  rebindFragmentSubscription<T extends StreamCompat>({
+    required BigInt subscriptionId,
+    required rs_runtime.ObservedRefInput newRef,
+    required T Function(ShalomJsonValue) decoder,
+  }) => _host.watch(
+    _openRebind<T>(subscriptionId, newRef.observableId, newRef.anchor, decoder),
+    eagerly: true,
+  );
+
+  @override
+  Future<GraphQLResponse<T>> mutate<T extends MutationInterface>({
+    required String name,
+    ShalomJsonValue? variables,
+    required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+    JsonObject? jsonVariables,
+    RetryDelay retryDelay = const RetryDelay.disabled(),
+  }) => _host.call(
+    _mutation<T>(
+      name,
+      variables,
+      decoder,
+      jsonDecoder,
+      jsonVariables,
+      retryDelay,
+    ),
+  );
+
+  @override
+  Future<T?> readOperation<T>({
+    required String name,
+    required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+    ShalomJsonValue? variables,
+  }) => _host.call(_readOperation<T>(name, decoder, jsonDecoder, variables));
+
+  @override
+  Future<T?> readFragment<T>({
+    required String fragmentName,
+    required String entityKey,
+    required T Function(ShalomJsonValue) decoder,
+    T Function(JsonObject)? jsonDecoder,
+  }) => _host.call(
+    _readFragment<T>(fragmentName, entityKey, decoder, jsonDecoder),
+  );
+
+  @override
+  Future<JsonObject?> readJsonOperation({
+    required String name,
+    JsonObject? variables,
+  }) async => await _host.call(_readJson(name, variables)) as JsonObject?;
+
+  @override
+  Future<void> writeJsonOperation({
+    required String name,
+    required JsonObject data,
+    JsonObject? variables,
+  }) => _host.call(_writeJson(name, _owned(data), variables));
+
+  @override
+  Future<void> writeOperation<T extends OperationInterface>({
+    required T data,
+    ShalomJsonValue? variables,
+  }) => _host.call(_writeOperation(data, variables));
+
+  @override
+  Future<void> writeFragment<T extends FragmentInterface>({required T data}) =>
+      _host.call(_writeFragment(data));
+
+  @override
+  bool upsertJsonListItem({
+    ShalomListRef<Object?>? target,
+    String? name,
+    List<String>? path,
+    String? parentId,
+    required JsonObject item,
+    JsonObject? variables,
+  }) => throw UnsupportedError(
+    'A worker client cannot answer synchronously; use upsertJsonListItemAsync',
+  );
+
+  @override
+  Future<bool> upsertJsonListItemAsync({
+    ShalomListRef<Object?>? target,
+    String? name,
+    List<String>? path,
+    String? parentId,
+    required JsonObject item,
+    JsonObject? variables,
+  }) => _host.call(
+    _upsert(_address(target), name, path, parentId, _owned(item), variables),
+  );
+
+  /// A target is the list itself; only its address needs to cross isolates.
+  static ShalomListRef<Object?>? _address(ShalomListRef<Object?>? target) =>
+      target == null
+      ? null
+      : ShalomListRef<Object?>(
+          items: const [],
+          operation: target.operation,
+          path: target.path,
+          parentId: target.parentId,
+        );
+
+  @override
+  Future<BigInt> writeOptimistic({
+    required String name,
+    required MutationInterface data,
+  }) => _host.call(_optimistic(name, data));
+
+  @override
+  Future<void> rollbackOptimistic(BigInt writeId) =>
+      _host.call(_rollback(writeId));
+
+  @override
+  void releaseOptimistic(BigInt writeId) {
+    if (_disposed) return;
+    _send(_release(writeId));
+  }
+
+  @override
+  Future<bool> delete(String id) => _host.call(_deleteEntity(id));
+
+  @override
+  Future<bool> evictOperation({
+    required String name,
+    ShalomJsonValue? variables,
+  }) => _host.call(_evict(name, variables));
+
+  @override
+  Future<List<String>> getCacheKeys() => _host.call(_cacheKeys());
+
+  @override
+  Future<String?> getCacheEntry(String key) => _host.call(_cacheEntry(key));
+
+  @override
+  Future<Map<String, int>> getObserverCounts() => _host.call(_observerCounts());
+
+  @override
+  Future<List<rs_runtime.ObserverInfo>> getKeyObservers(String key) =>
+      _host.call(_observerList(key));
+
+  @override
+  Future<List<rs_runtime.ObserverInfo>> getAllObservers() =>
+      _host.call(_observerList(null));
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _host.close();
+  }
+}
