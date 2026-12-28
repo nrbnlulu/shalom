@@ -15,8 +15,16 @@ Object? snapshotJson(Object? value, [int depth = 0]) {
     return value;
   }
   if (value is num) return value.isFinite ? value : null;
-  if (value is _FrozenList || value is _FrozenMap) return value;
+  if (value is _FrozenList || value is _FrozenMap || value is SnapshotList) {
+    return value;
+  }
   if (value is List) {
+    if (depth == 1 && value.isNotEmpty && value.first is Map) {
+      return SnapshotList<Object?>.build(
+        value.length,
+        (i) => snapshotJson(value[i], depth + 1),
+      );
+    }
     return _FrozenList(
       value.map((v) => snapshotJson(v, depth + 1)).toList(growable: false),
     );
@@ -37,6 +45,75 @@ JsonObject sealOwnedMap(JsonObject owned) => _FrozenMap(owned);
 
 final class _FrozenList extends UnmodifiableListView<Object?> {
   _FrozenList(List<Object?> super.source);
+}
+
+// Copy only the page directory and touched pages. No snapshot retains its
+// predecessor, even if a watch receives an unbounded sequence of patches.
+final class SnapshotList<T> extends UnmodifiableListView<T> {
+  static const _size = 64;
+  final List<List<T>> _pages;
+  SnapshotList._(this._pages, int length) : super(_Pages<T>(_pages, length));
+
+  factory SnapshotList.build(int length, T Function(int) item) =>
+      SnapshotList._([
+        for (var start = 0; start < length; start += _size)
+          List<T>.generate(
+            (length - start).clamp(0, _size),
+            (i) => item(start + i),
+            growable: false,
+          ),
+      ], length);
+
+  SnapshotList<T> replace(Map<int, T> changes) {
+    final pages = _pages.toList(growable: false);
+    for (final entry in changes.entries) {
+      final page = entry.key ~/ _size;
+      if (identical(pages[page], _pages[page])) {
+        pages[page] = pages[page].toList(growable: false);
+      }
+      pages[page][entry.key % _size] = entry.value;
+    }
+    return SnapshotList._(pages, length);
+  }
+
+  SnapshotList<R> decode<R>(Expando<Object> memo, R Function(T) decode) {
+    List<R> page(List<T> input) {
+      final cached = memo[input];
+      if (cached is List<R>) return cached;
+      final result = input
+          .map<R>((item) {
+            if (item is! JsonObject) return decode(item);
+            final row = memo[item];
+            if (row != null && row is R) return row as R;
+            final value = decode(item);
+            memo[item] = value as Object?;
+            return value;
+          })
+          .toList(growable: false);
+      memo[input] = result;
+      return result;
+    }
+
+    return SnapshotList<R>._(_pages.map(page).toList(growable: false), length);
+  }
+}
+
+final class _Pages<T> extends ListBase<T> {
+  final List<List<T>> pages;
+  @override
+  final int length;
+  _Pages(this.pages, this.length);
+  @override
+  T operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    return pages[index ~/ SnapshotList._size][index % SnapshotList._size];
+  }
+
+  @override
+  void operator []=(int index, T value) =>
+      throw UnsupportedError('Immutable snapshot');
+  @override
+  set length(int value) => throw UnsupportedError('Immutable snapshot');
 }
 
 final class _FrozenMap extends UnmodifiableMapView<String, dynamic> {

@@ -394,11 +394,12 @@ null
         {% for selection in selections if selection.name != "__typename" -%}
             {% set raw_value_symbol = "data['" + selection.name + "']" -%}
             {% if selection.name in targets %}
-            final {{selection.name}}$value = {% if selection.is_optional %}{{raw_value_symbol}} == null ? null : {% endif %}shalom_core.ShalomListRef<{{ type_name_for_selection_observe_mode(selection.of_kind, use_observe) }}>(
+            final {{selection.name}}$value = {% if selection.is_optional %}{{raw_value_symbol}} == null ? null : {% endif %}shalom_core.ShalomListRef<{{ type_name_for_selection_observe_mode(selection.of_kind, use_observe) }}>.decode(
                 operation: operation$,
                 path: const [{% for segment in targets[selection.name] %}'{{ segment }}', {% endfor %}],
                 {% if not is_root_selection %}parentId: data['id']?.toString(),{% endif %}
-                items: ({{raw_value_symbol}} as List).map((e) => {{ _deserialize_selection_from_json_macro("e", selection.of_kind, selection.of_kind.is_optional, use_observe) }}),
+                items: {{raw_value_symbol}} as List,
+                decode: (e) => {{ _deserialize_selection_from_json_macro("e", selection.of_kind, selection.of_kind.is_optional, use_observe) }},
             );
             {% else %}
             final {{type_name_for_selection_observe_mode(selection, use_observe)}} {{selection.name}}$value = {{ _deserialize_selection_from_json_macro(raw_value_symbol, selection, selection.is_optional, use_observe) }};

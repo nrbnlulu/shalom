@@ -19,10 +19,13 @@ class Point {
   int get hashCode => Object.hash(x, y);
 }
 
+int pointDecodes = 0;
+
 class _PointScalarImpl implements CustomScalarImpl<Point> {
   const _PointScalarImpl();
   @override
   Point deserialize(dynamic raw) {
+    pointDecodes++;
     if (raw is Map<String, dynamic>) {
       // Check if keys exist and are integers before using them.
       if (raw['x'] is! int || raw['y'] is! int) {

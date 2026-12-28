@@ -64,6 +64,18 @@ pub struct ReadMemo<K> {
     current: HashMap<ItemKey, Entry<K>>,
 }
 
+/// Reverse dependencies for a complete watched root list. A structural
+/// change or a new set of row dependencies requires a fresh full read.
+pub struct ListIndex {
+    pub(crate) field: String,
+    pub(crate) cache_key: String,
+    pub(crate) selection: shalom_core::operation::types::FieldSelection,
+    pub(crate) generation: u64,
+    pub(crate) variables: Option<Map<String, Value>>,
+    pub(crate) rows: HashMap<String, Vec<usize>>,
+    pub(crate) sources: Vec<Rc<ItemSources>>,
+}
+
 impl<K> Default for ReadMemo<K> {
     fn default() -> Self {
         Self {
@@ -75,6 +87,9 @@ impl<K> Default for ReadMemo<K> {
 }
 
 impl<K> ReadMemo<K> {
+    pub(crate) fn sources(&self, key: &ItemKey) -> Option<Rc<ItemSources>> {
+        self.current.get(key).map(|entry| Rc::clone(&entry.sources))
+    }
     pub(crate) fn bind_variables(&mut self, variables: Option<&Map<String, Value>>) {
         if self.variables.as_ref() != variables {
             self.current.clear();

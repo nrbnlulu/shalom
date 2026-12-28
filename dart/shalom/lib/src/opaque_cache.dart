@@ -88,6 +88,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     String? anchor,
     List<String>? listPath,
     int? watch,
+    bool patch = false,
     int? start,
     int? end,
     bool? last,
@@ -100,6 +101,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       'anchor': ?anchor,
       'listPath': ?listPath,
       'watch': ?watch,
+      if (patch) 'patch': true,
       'start': ?start,
       'end': ?end,
       'last': ?last,
@@ -198,21 +200,58 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _refresh(
     _Projection group, {
+    bool patch = false,
     bool compare = false,
     NetworkDelivery? delivery,
     bool onlyOrigin = false,
   }) {
-    final result = _project(
-      _command(
-        'read',
-        name: group.name,
-        vars: group.variables,
-        anchor: group.anchor,
-        watch: group.id,
-      ),
-      freeze: true,
+    final previous = group.current;
+    final requestPatch =
+        patch &&
+        group.anchor == null &&
+        previous != null &&
+        previous.length == 1 &&
+        previous.values.single is SnapshotList;
+    final raw = _command(
+      'read',
+      name: group.name,
+      vars: group.variables,
+      anchor: group.anchor,
+      watch: group.id,
+      patch: requestPatch,
     );
-    final snapshot = result as JsonObject?;
+    final JsonObject? snapshot;
+    if (requestPatch && raw is JsonObject && raw[r'$rows'] is JsonObject) {
+      final field = (raw[r'$rows'] as JsonObject).entries.single;
+      final rows = previous[field.key] as SnapshotList<Object?>;
+      final changes = <int, Object?>{};
+      for (final entry in (field.value as JsonObject).entries) {
+        final index = int.parse(entry.key);
+        final value = snapshotJson(entry.value, 2);
+        if (!equalCacheValues(rows[index], value)) changes[index] = value;
+      }
+      if (changes.isEmpty) {
+        group.validatedAt = _revision;
+        return;
+      }
+      compare = false;
+      snapshot = sealOwnedMap({field.key: rows.replace(changes)});
+    } else {
+      // A structural fallback can re-project previously patched rows because
+      // Rust's full-read memo still holds the last full snapshot. Preserve
+      // equal rows in place so the next update keeps their typed identities.
+      if (patch && previous != null && raw is JsonObject) {
+        for (final field in raw.entries) {
+          final old = previous[field.key];
+          final next = field.value;
+          if (old is! SnapshotList || next is! List) continue;
+          for (var i = 0; i < old.length && i < next.length; i++) {
+            if (equalCacheValues(old[i], next[i])) next[i] = old[i];
+          }
+        }
+      }
+      snapshot = _project(raw, freeze: true) as JsonObject?;
+    }
     group.validatedAt = _revision;
     final deleted =
         snapshot == null &&
@@ -452,7 +491,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       );
       if (result == null) return false;
       _revision++;
-      _publish(result);
+      _publish(result, patch: true);
       return true;
     } finally {
       _busy = false;
@@ -521,6 +560,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _publish(
     Object? result, {
+    bool patch = false,
     _Projection? source,
     NetworkDelivery? delivery,
   }) {
@@ -531,7 +571,8 @@ final class _OpaqueCache implements OpaqueCacheApi {
         if (group == null) continue;
         _refreshListeners(
           group,
-          compare: group.anchor != null,
+          patch: patch,
+          compare: group.anchor != null || patch,
           delivery: identical(group, source) ? delivery : null,
         );
       }
@@ -546,6 +587,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _refreshListeners(
     _Projection group, {
+    bool patch = false,
     bool compare = false,
     NetworkDelivery? delivery,
     bool onlyOrigin = false,
@@ -553,6 +595,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     try {
       _refresh(
         group,
+        patch: patch,
         compare: compare,
         delivery: delivery,
         onlyOrigin: onlyOrigin,

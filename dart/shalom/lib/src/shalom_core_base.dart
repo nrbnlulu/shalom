@@ -4,6 +4,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show PlatformInt64Util;
 import 'package:shalom/src/rust/api/json.dart' as rs_json;
 
+import 'immutable_json.dart' show SnapshotList;
+
 typedef HeadersType = List<(String, String)>;
 typedef JsonObject = Map<String, dynamic>;
 typedef ShalomJsonValue = rs_json.ShalomJsonValue;
@@ -103,6 +105,28 @@ class OperationRef {
 
 /// Read-only query snapshot with the address of its normalized list field.
 class ShalomListRef<T> extends UnmodifiableListView<T> {
+  // Generated observers create one operation reference per subscription.
+  // Weak keys allow removed pages and rows to be collected between emissions.
+  static final _decoders = Expando<Expando<Object>>();
+
+  factory ShalomListRef.decode({
+    required List<dynamic> items,
+    required T Function(dynamic) decode,
+    required OperationRef operation,
+    required List<String> path,
+    String? parentId,
+  }) {
+    final decoded = items is SnapshotList<Object?>
+        ? items.decode<T>(_decoders[operation] ??= Expando<Object>(), decode)
+        : items.map(decode);
+    return ShalomListRef(
+      items: decoded,
+      operation: operation,
+      path: path,
+      parentId: parentId,
+    );
+  }
+
   final OperationRef operation;
   final List<String> path;
   final String? parentId;
@@ -113,7 +137,7 @@ class ShalomListRef<T> extends UnmodifiableListView<T> {
     required List<String> path,
     this.parentId,
   }) : path = List.unmodifiable(path),
-       super(List<T>.unmodifiable(items));
+       super(items is SnapshotList<T> ? items : List<T>.unmodifiable(items));
 }
 
 /// Marker for operation/fragment data types that can be safely observed

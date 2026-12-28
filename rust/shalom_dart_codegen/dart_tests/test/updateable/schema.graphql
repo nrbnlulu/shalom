@@ -1,3 +1,8 @@
-type Query { chatRooms: [ChatRoom!]!, tags: [String!]! }
+type Query { chatRooms: [ChatRoom!]!, tags: [String!]!, alerts: [Alert!]! }
+scalar Point
+type Alert { id: ID!, text: String!, location: Point!, source: Source! }
+union Source = Sensor | Camera
+type Sensor { id: ID!, name: String! }
+type Camera { id: ID!, name: String! }
 type ChatRoom { id: ID, messages(kind: String!): [Message] }
 type Message { id: ID!, text: String! }

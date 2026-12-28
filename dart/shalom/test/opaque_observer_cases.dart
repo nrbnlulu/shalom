@@ -226,10 +226,10 @@ void opaqueObserverCases() {
     bool upsert(JsonObject item) =>
         client.upsertJsonListItem(name: 'Rows', path: ['rows'], item: item);
 
-    await nextRows();
-    // Items are kept from the second read of a watch onwards.
+    final first = await nextRows();
     expect(upsert(row(0, 'second')), isTrue);
     final second = await nextRows();
+    expect(second[1], same(first[1]));
     expect(upsert(row(1, 'second')), isTrue);
     final third = await nextRows();
     expect(third[1], row(1, 'second'));

@@ -26,7 +26,7 @@ use std::{
 #[derive(Clone)]
 pub struct CacheRegistry {
     ctx: Arc<Mutex<SharedShalomGlobalContext>>,
-    cache_generation: Arc<AtomicU64>,
+    pub(crate) cache_generation: Arc<AtomicU64>,
 }
 impl CacheRegistry {
     pub fn from_schema(sdl: &str) -> anyhow::Result<Self> {
