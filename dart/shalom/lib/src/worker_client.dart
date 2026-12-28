@@ -21,13 +21,13 @@ class _Boot {
 
 /// Build a stream now, to be listened to by a later [_Watch].
 class _Prepare {
-  const _Prepare(this.id, this.open);
+  const _Prepare({required this.id, required this.open});
   final int id;
   final _Open open;
 }
 
 class _Watch {
-  const _Watch(this.id, [this.open]);
+  const _Watch({required this.id, this.open});
   final int id;
 
   /// Absent for a prepared stream.
@@ -35,30 +35,30 @@ class _Watch {
 }
 
 class _Unwatch {
-  const _Unwatch(this.id);
+  const _Unwatch({required this.id});
   final int id;
 }
 
 class _Call {
-  const _Call(this.id, this.run);
+  const _Call({required this.id, required this.run});
   final int id;
   final _Run run;
 }
 
 class _LinkEvent {
-  const _LinkEvent(this.id, this.response);
+  const _LinkEvent({required this.id, required this.response});
   final int id;
   final _LinkResponse response;
 }
 
 class _LinkFailed {
-  const _LinkFailed(this.id, this.error);
+  const _LinkFailed({required this.id, required this.error});
   final int id;
   final Object error;
 }
 
 class _LinkDone {
-  const _LinkDone(this.id);
+  const _LinkDone({required this.id});
   final int id;
 }
 
@@ -69,25 +69,29 @@ class _Shutdown {
 // ---- worker -> UI ----
 
 class _Value {
-  const _Value(this.id, this.response);
+  const _Value({required this.id, required this.response});
   final int id;
   final GraphQLResponse<Object?> response;
 }
 
 class _WatchError {
-  const _WatchError(this.id, this.error, this.stack);
+  const _WatchError({
+    required this.id,
+    required this.error,
+    required this.stack,
+  });
   final int id;
   final Object error;
   final String stack;
 }
 
 class _WatchDone {
-  const _WatchDone(this.id);
+  const _WatchDone({required this.id});
   final int id;
 }
 
 class _Reply {
-  const _Reply(this.id, this.value, [this.error, this.stack]);
+  const _Reply({required this.id, required this.value, this.error, this.stack});
   final int id;
   final Object? value;
   final Object? error;
@@ -95,14 +99,18 @@ class _Reply {
 }
 
 class _LinkRequest {
-  const _LinkRequest(this.id, this.request, this.headers);
+  const _LinkRequest({
+    required this.id,
+    required this.request,
+    required this.headers,
+  });
   final int id;
   final Request request;
   final HeadersType? headers;
 }
 
 class _LinkCancel {
-  const _LinkCancel(this.id);
+  const _LinkCancel({required this.id});
   final int id;
 }
 
@@ -138,6 +146,7 @@ class _WorkerHost {
   int _next = 1;
   bool _closed = false;
   Object? _failure;
+  late final _abandoned = Finalizer<int>((id) => _post(_Unwatch(id: id)));
 
   ChannelSend? _send;
   final _queued = <Object>[];
@@ -175,17 +184,17 @@ class _WorkerHost {
         if (response case LinkExceptionResponse(:final errors)) {
           _post(
             _LinkEvent(
-              id,
-              LinkExceptionResponse([
+              id: id,
+              response: LinkExceptionResponse([
                 for (final cause in errors) Exception('$cause'),
               ]),
             ),
           );
         } else {
-          _post(_LinkFailed(id, Exception('$error')));
+          _post(_LinkFailed(id: id, error: Exception('$error')));
         }
       case _LinkFailed(:final id, error: final cause):
-        _post(_LinkFailed(id, Exception('$cause')));
+        _post(_LinkFailed(id: id, error: Exception('$cause')));
       default:
         Zone.current.handleUncaughtError(error, stack);
     }
@@ -198,19 +207,21 @@ class _WorkerHost {
     bool eagerly = false,
   }) {
     final id = _next++;
-    if (eagerly && !_closed) _post(_Prepare(id, open));
+    if (eagerly && !_closed) _post(_Prepare(id: id, open: open));
     final controller = StreamController<GraphQLResponse<T>>();
+    if (eagerly) _abandoned.attach(controller, id, detach: controller);
     controller.onListen = () {
+      _abandoned.detach(controller);
       if (_closed || _failure != null) {
         controller.addError(_failure ?? StateError('Client has been disposed'));
         unawaited(controller.close());
         return;
       }
       _watches[id] = controller;
-      _post(_Watch(id, eagerly ? null : open));
+      _post(_Watch(id: id, open: eagerly ? null : open));
     };
     controller.onCancel = () {
-      if (_watches.remove(id) != null) _post(_Unwatch(id));
+      if (_watches.remove(id) != null) _post(_Unwatch(id: id));
     };
     return controller.stream;
   }
@@ -220,7 +231,7 @@ class _WorkerHost {
     if (_failure case final failure?) throw failure;
     final id = _next++;
     final completer = _calls[id] = Completer<Object?>();
-    _post(_Call(id, run));
+    _post(_Call(id: id, run: run));
     return await completer.future as R;
   }
 
@@ -247,16 +258,17 @@ class _WorkerHost {
           _links[id] = _link
               .request(request: request, headers: headers)
               .listen(
-                (response) => _post(_LinkEvent(id, _sendable(response))),
-                onError: (Object e) => _post(_LinkFailed(id, e)),
+                (response) =>
+                    _post(_LinkEvent(id: id, response: _sendable(response))),
+                onError: (Object e) => _post(_LinkFailed(id: id, error: e)),
                 onDone: () {
                   _links.remove(id);
-                  _post(_LinkDone(id));
+                  _post(_LinkDone(id: id));
                 },
               );
         } catch (e) {
-          _post(_LinkFailed(id, e));
-          _post(_LinkDone(id));
+          _post(_LinkFailed(id: id, error: e));
+          _post(_LinkDone(id: id));
         }
       case _LinkCancel(:final id):
         unawaited(_links.remove(id)?.cancel());
@@ -351,10 +363,10 @@ class _ForwardingLink extends GraphQLLink {
     controller = StreamController<_LinkResponse>(
       onListen: () {
         open[id] = controller;
-        _send(_LinkRequest(id, request, headers));
+        _send(_LinkRequest(id: id, request: request, headers: headers));
       },
       onCancel: () {
-        if (open.remove(id) != null) _send(_LinkCancel(id));
+        if (open.remove(id) != null) _send(_LinkCancel(id: id));
       },
     );
     return controller.stream;
@@ -378,9 +390,9 @@ Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
   // Errors keep their type when the object can cross isolates.
   void sendWatchError(int id, Object error, StackTrace stack) {
     try {
-      send(_WatchError(id, error, '$stack'));
+      send(_WatchError(id: id, error: error, stack: '$stack'));
     } catch (_) {
-      send(_WatchError(id, StateError('$error'), '$stack'));
+      send(_WatchError(id: id, error: StateError('$error'), stack: '$stack'));
     }
   }
 
@@ -405,7 +417,7 @@ Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
           watches[id] = stream.listen(
             (response) {
               try {
-                send(_Value(id, response));
+                send(_Value(id: id, response: response));
               } catch (e, st) {
                 sendWatchError(id, StateError('$e'), st);
               }
@@ -413,30 +425,45 @@ Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
             onError: (Object e, StackTrace st) => sendWatchError(id, e, st),
             onDone: () {
               watches.remove(id);
-              send(_WatchDone(id));
+              send(_WatchDone(id: id));
             },
           );
         } catch (e, st) {
           sendWatchError(id, e, st);
-          send(_WatchDone(id));
+          send(_WatchDone(id: id));
         }
       case _Unwatch(:final id):
+        prepared.remove(id);
         unawaited(watches.remove(id)?.cancel());
       case _Call(:final id, :final run):
         unawaited(
           Future.sync(() => run(client)).then(
             (value) {
               try {
-                send(_Reply(id, value));
+                send(_Reply(id: id, value: value));
               } catch (e, st) {
-                send(_Reply(id, null, StateError('$e'), '$st'));
+                send(
+                  _Reply(
+                    id: id,
+                    value: null,
+                    error: StateError('$e'),
+                    stack: '$st',
+                  ),
+                );
               }
             },
             onError: (Object e, StackTrace st) {
               try {
-                send(_Reply(id, null, e, '$st'));
+                send(_Reply(id: id, value: null, error: e, stack: '$st'));
               } catch (_) {
-                send(_Reply(id, null, StateError('$e'), '$st'));
+                send(
+                  _Reply(
+                    id: id,
+                    value: null,
+                    error: StateError('$e'),
+                    stack: '$st',
+                  ),
+                );
               }
             },
           ),
@@ -455,6 +482,44 @@ Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
   await client.dispose();
   send(const _Stopped());
   RustLib.dispose();
+}
+
+/// What a typed write reads from its model, taken on the caller's isolate.
+class _FragmentSnapshot implements FragmentInterface {
+  _FragmentSnapshot({
+    required this.name,
+    required this.type,
+    required this.id,
+    required this.json,
+  });
+  final String name;
+  final String type;
+  final String id;
+  final JsonObject json;
+
+  @override
+  String fragment$Name() => name;
+  @override
+  String entity$Type() => type;
+  @override
+  String entity$Id() => id;
+  @override
+  JsonObject toJson() => json;
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(json);
+}
+
+class _MutationSnapshot implements MutationInterface {
+  _MutationSnapshot({required this.name, required this.json});
+  final String name;
+  final JsonObject json;
+
+  @override
+  String operation$Name() => name;
+  @override
+  JsonObject toJson() => json;
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(json);
 }
 
 // Top-level builders keep each closure's captured state to its arguments, so it
@@ -590,9 +655,6 @@ _Run _writeJson(String name, JsonObject data, JsonObject? variables) =>
     (client) =>
         client.writeJsonOperation(name: name, data: data, variables: variables);
 
-_Run _writeOperation(OperationInterface data, ShalomJsonValue? variables) =>
-    (client) => client.writeOperation(data: data, variables: variables);
-
 _Run _writeFragment(FragmentInterface data) =>
     (client) => client.writeFragment(data: data);
 
@@ -663,20 +725,37 @@ class _WorkerClient extends ShalomRuntimeClient {
 
   final _WorkerHost _host;
 
-  /// Callers may mutate [data] as soon as a write returns its future. Posting
-  /// copies it, except while the worker is still starting.
-  JsonObject _owned(JsonObject data) {
-    if (_host.ready) return data;
-    try {
-      return immutableCacheData(data);
-    } on FormatException {
-      // Too deep to copy; the cache in the worker applies its own limits.
-      return data;
-    }
-  }
+  // Arguments belong to the caller again once a call returns. Posting copies
+  // them, so a call only needs a copy while the worker is still starting; a
+  // stream posts on listen, so it always needs one.
+
+  JsonObject _owned(JsonObject data) => _host.ready ? data : _snapshot(data);
 
   JsonObject? _ownedOrNull(JsonObject? data) =>
       data == null ? null : _owned(data);
+
+  ShalomJsonValue? _ownedValue(ShalomJsonValue? value) =>
+      _host.ready ? value : _snapshotValue(value);
+
+  static ShalomJsonValue? _snapshotValue(ShalomJsonValue? value) =>
+      value == null ? null : shalomJsonValue(value.toJsonValue());
+
+  static JsonObject _snapshot(JsonObject data) {
+    try {
+      return immutableCacheData(data);
+    } on FormatException {
+      // Too deep to freeze; the cache in the worker applies its own limits.
+      return _detach(data) as JsonObject;
+    }
+  }
+
+  static Object? _detach(Object? value) => switch (value) {
+    JsonObject() => <String, dynamic>{
+      for (final entry in value.entries) entry.key: _detach(entry.value),
+    },
+    List<Object?>() => value.map(_detach).toList(),
+    _ => value,
+  };
 
   @override
   Map<String, int> get opaqueCacheStats => throw UnsupportedError(
@@ -726,10 +805,10 @@ class _WorkerClient extends ShalomRuntimeClient {
   }) => _host.watch(
     _openRequest<T>(
       name,
-      variables,
+      _snapshotValue(variables),
       decoder,
       jsonDecoder,
-      _ownedOrNull(jsonVariables),
+      jsonVariables == null ? null : _snapshot(jsonVariables),
       executionPolicy,
       retryDelay,
       autoRefetch,
@@ -741,7 +820,13 @@ class _WorkerClient extends ShalomRuntimeClient {
     required String name,
     required T Function(JsonObject) decoder,
     JsonObject? variables,
-  }) => _host.watch(_openUncached<T>(name, decoder, _ownedOrNull(variables)));
+  }) => _host.watch(
+    _openUncached<T>(
+      name,
+      decoder,
+      variables == null ? null : _snapshot(variables),
+    ),
+  );
 
   @override
   Stream<GraphQLResponse<T>> subscribeToFragment<T extends StreamCompat>({
@@ -774,7 +859,7 @@ class _WorkerClient extends ShalomRuntimeClient {
   }) => _host.call(
     _mutation<T>(
       name,
-      variables,
+      _ownedValue(variables),
       decoder,
       jsonDecoder,
       _ownedOrNull(jsonVariables),
@@ -788,7 +873,9 @@ class _WorkerClient extends ShalomRuntimeClient {
     required T Function(ShalomJsonValue) decoder,
     T Function(JsonObject)? jsonDecoder,
     ShalomJsonValue? variables,
-  }) => _host.call(_readOperation<T>(name, decoder, jsonDecoder, variables));
+  }) => _host.call(
+    _readOperation<T>(name, decoder, jsonDecoder, _ownedValue(variables)),
+  );
 
   @override
   Future<T?> readFragment<T>({
@@ -818,11 +905,24 @@ class _WorkerClient extends ShalomRuntimeClient {
   Future<void> writeOperation<T extends OperationInterface>({
     required T data,
     ShalomJsonValue? variables,
-  }) => _host.call(_writeOperation(data, variables));
+  }) => writeJsonOperation(
+    name: data.operation$Name(),
+    data: data.toJson(),
+    variables: _snapshotValue(variables)?.toJsonValue() as JsonObject?,
+  );
 
   @override
   Future<void> writeFragment<T extends FragmentInterface>({required T data}) =>
-      _host.call(_writeFragment(data));
+      _host.call(
+        _writeFragment(
+          _FragmentSnapshot(
+            name: data.fragment$Name(),
+            type: data.entity$Type(),
+            id: data.entity$Id(),
+            json: _owned(data.toJson()),
+          ),
+        ),
+      );
 
   @override
   bool upsertJsonListItem({
@@ -861,7 +961,10 @@ class _WorkerClient extends ShalomRuntimeClient {
       ? null
       : ShalomListRef<Object?>(
           items: const [],
-          operation: target.operation,
+          operation: OperationRef(
+            operationName: target.operation.operationName,
+            variables: _snapshotValue(target.operation.variables),
+          ),
           path: target.path,
           parentId: target.parentId,
         );
@@ -870,7 +973,15 @@ class _WorkerClient extends ShalomRuntimeClient {
   Future<BigInt> writeOptimistic({
     required String name,
     required MutationInterface data,
-  }) => _host.call(_optimistic(name, data));
+  }) => _host.call(
+    _optimistic(
+      name,
+      _MutationSnapshot(
+        name: data.operation$Name(),
+        json: _owned(data.toJson()),
+      ),
+    ),
+  );
 
   @override
   Future<void> rollbackOptimistic(BigInt writeId) =>
@@ -889,7 +1000,7 @@ class _WorkerClient extends ShalomRuntimeClient {
   Future<bool> evictOperation({
     required String name,
     ShalomJsonValue? variables,
-  }) => _host.call(_evict(name, variables));
+  }) => _host.call(_evict(name, _ownedValue(variables)));
 
   @override
   Future<List<String>> getCacheKeys() => _host.call(_cacheKeys());

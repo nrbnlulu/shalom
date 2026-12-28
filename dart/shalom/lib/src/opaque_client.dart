@@ -72,6 +72,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   ///   and a decoder cannot change state that this isolate reads;
   /// * statics set up at run time, such as a custom scalar configured in
   ///   `main`, are not set in the worker;
+  /// * [link] is called in the zone the client was created in;
   /// * registration errors arrive as uncaught asynchronous errors;
   /// * [upsertJsonListItem] and [opaqueCacheStats] throw, so use
   ///   [upsertJsonListItemAsync] and [getOpaqueCacheStats];

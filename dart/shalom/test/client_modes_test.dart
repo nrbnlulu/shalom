@@ -387,6 +387,126 @@ void _clientTests({required bool worker}) {
     expect((await client.getOpaqueCacheStats())['liveHandles'], greaterThan(0));
   });
 
+  // In worker mode these calls are made while the worker is still starting.
+  test('reads typed writes when the call is made', () async {
+    final data = {
+      'user': {'id': '1', 'name': 'Sent'},
+    };
+    final written = client.writeOperation(data: _Data(data));
+    data['user']!['name'] = 'Changed by caller';
+    await written;
+    expect(
+      (await client.readOperation(
+        name: 'GetUser',
+        decoder: _Data.decode,
+      ))!.name,
+      'Sent',
+    );
+  });
+
+  test('reads a write too deep to freeze when the call is made', () async {
+    Object? deep = 'leaf';
+    for (var level = 0; level < 140; level++) {
+      deep = [deep];
+    }
+    final user = <String, dynamic>{'id': '1', 'name': 'Sent'};
+    final written = client.writeJsonOperation(
+      name: 'GetUser',
+      data: {'user': user, 'unselected': deep},
+    );
+    user['name'] = 'Changed by caller';
+    await written;
+    expect(
+      (await client.readOperation(
+        name: 'GetUser',
+        decoder: _Data.decode,
+      ))!.name,
+      'Sent',
+    );
+  });
+
+  test('dispose during a large write fails it', () async {
+    await client.getCacheKeys();
+    final failure = expectLater(
+      client.writeJsonOperation(
+        name: 'GetUsers',
+        data: {
+          'users': [
+            for (var id = 0; id < 20000; id++) {'id': '$id', 'name': 'n'},
+          ],
+        },
+      ),
+      throwsStateError,
+    );
+    await client.dispose();
+    await failure;
+  });
+
+  test('reads typed variables when the call is made', () async {
+    final id = <String, ShalomJsonValue>{'id': shalomJsonValue('a')};
+    final watcher = _Watcher(
+      client.request<_Data>(
+        name: 'GetItem',
+        variables: shalomJsonObject(id),
+        decoder: _Data.decode,
+        jsonDecoder: _Data.new,
+      ),
+    );
+    id['id'] = shalomJsonValue('b');
+    await watcher.named('Ada');
+    expect((watcher.last!.data.data['item'] as Map)['id'], 'a');
+  });
+
+  test('a second lazy rebind cannot displace the active replacement', () async {
+    for (final id in ['1', '2', '3']) {
+      await client.writeFragment(data: _Data({'id': id, 'name': 'user $id'}));
+    }
+    ObservedRefInput ref(String id) =>
+        ObservedRefInput(observableId: 'UserFields', anchor: 'User:$id');
+    final original = _Watcher(
+      client.subscribeToFragment<_Data>(
+        ref: ref('1'),
+        decoder: _Data.decode,
+        jsonDecoder: _Data.new,
+      ),
+    );
+    await original.named('user 1');
+    final observer = (await client.getAllObservers()).single.id;
+    Stream<GraphQLResponse<_Data>> rebind(String id) =>
+        client.rebindFragmentSubscription<_Data>(
+          subscriptionId: observer,
+          newRef: ref(id),
+          decoder: _Data.decode,
+        );
+    final first = rebind('2');
+    final stale = rebind('3');
+    await _Watcher(first).named('user 2');
+    await expectLater(stale.first, throwsStateError);
+    expect((await client.getAllObservers()).single.anchor, 'User:2');
+  });
+
+  test('calls made before dispose still complete', () async {
+    final keys = client.getCacheKeys();
+    await client.dispose();
+    await expectLater(keys, completes);
+  });
+
+  test('dispose fails a mutation that is waiting for the link', () async {
+    link.silent = true;
+    final failure = expectLater(
+      client.mutate<_Data>(
+        name: 'Rename',
+        variables: shalomJsonValue({'name': 'Lin'}),
+        decoder: _Data.decode,
+        jsonDecoder: _Data.new,
+      ),
+      throwsStateError,
+    );
+    await _until(() => link.requests.isNotEmpty);
+    await client.dispose();
+    await failure;
+  });
+
   test('dispose closes watchers and later calls fail', () async {
     final watcher = _Watcher(_watchUser(client));
     await watcher.named('Ada');

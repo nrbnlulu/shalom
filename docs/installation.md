@@ -89,6 +89,8 @@ Check these before turning it on:
 - `upsertJsonListItem` and `opaqueCacheStats` throw. Use
   `upsertJsonListItemAsync` and `getOpaqueCacheStats`, which work with and
   without a worker.
+- The link is called in the zone the client was created in, not in the zone of
+  the call that needs it. A link that reads zone values sees the former.
 - Registration errors arrive as uncaught asynchronous errors instead of being
   thrown by `registerOperation`.
 - Every result is copied between isolates, so unchanged items are not
