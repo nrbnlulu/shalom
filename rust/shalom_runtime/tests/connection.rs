@@ -679,6 +679,69 @@ fn a_refetch_decides_the_place_of_an_inserted_row() {
     assert_eq!(f.ids("a"), ["1", "2", "3", "4"]);
 }
 
+/// A watch reads through the reader that reuses list entities (#197). For a
+/// connection it must give what a full read gives, after every kind of change.
+#[test]
+fn a_reusing_read_of_a_connection_matches_a_full_read() {
+    use shalom_runtime::read_memo::ReadMemo;
+
+    let mut f = fixture();
+    let mut memo = ReadMemo::default();
+    let mut check = |f: &Fixture, step: &str| {
+        let variables = vars("a", None);
+        let reused = f
+            .registry
+            .read_operation_reusing(
+                &f.cache,
+                "Sites",
+                None,
+                Some(&variables),
+                SerdeOutput,
+                &f.plans,
+                &mut memo,
+            )
+            .unwrap();
+        let full = f.read("a");
+        assert_eq!(reused.data, full.data, "data differs after {step}");
+        assert_eq!(
+            reused.used_refs, full.used_refs,
+            "dependencies differ after {step}"
+        );
+        assert_eq!(
+            reused.missing_refs, full.missing_refs,
+            "missing keys differ after {step}"
+        );
+    };
+    check(&f, "nothing is loaded");
+    f.write(&vars("a", None), &page(&["1", "2"], true, 6));
+    check(&f, "the first page");
+    check(&f, "no change");
+    f.write(&vars("a", Some("c2")), &page(&["3", "4"], true, 6));
+    check(&f, "a next page");
+    f.write(&vars("a", None), &page(&["0", "1"], true, 7));
+    check(&f, "a refetch that keeps the later pages");
+    f.insert(
+        &json!({"cursor": "c3", "node": {"id": "3", "name": "renamed"}}),
+        false,
+    )
+    .unwrap();
+    check(&f, "an edge updated in place");
+    f.insert(&edge("9"), true).unwrap();
+    check(&f, "an inserted edge");
+    f.registry
+        .remove_connection_node(&mut f.cache, "Sites", Some(&vars("a", None)), "9")
+        .unwrap();
+    check(&f, "a removed edge");
+    f.cache.delete("2").unwrap();
+    check(&f, "a deleted entity");
+    f.write(&vars("a", None), &page(&["7", "8"], true, 9));
+    check(&f, "a refetch that resets the list");
+    f.registry
+        .evict_from_cache(&mut f.cache, "Sites", Some(&vars("a", None)))
+        .unwrap();
+    check(&f, "an eviction");
+}
+
 #[test]
 fn evicting_drops_every_loaded_page_of_one_filter() {
     let mut f = fixture();
