@@ -14,14 +14,15 @@ class ShalomClientDisposedError extends StateError {
 
 /// A worker failed to start or exited without acknowledging shutdown.
 class ShalomWorkerExitedError extends StateError {
-  ShalomWorkerExitedError(String? reason)
+  ShalomWorkerExitedError({required String? reason})
     : super(reason ?? 'Shalom worker isolate exited');
 }
 
 // Only direct .first consumers need an error on disposal. Sending an error to
 // every listener would turn normal subscription teardown into a zone error.
 class _WorkerStream<T> extends StreamView<T> {
-  _WorkerStream(super.stream, this._disposed);
+  _WorkerStream({required Stream<T> stream, required this._disposed})
+    : super(stream);
   final bool Function() _disposed;
 
   @override
@@ -268,7 +269,7 @@ class _WorkerHost {
     controller.onCancel = () {
       if (_watches.remove(id) != null) _post(_Unwatch(id: id));
     };
-    return _WorkerStream(controller.stream, () => _closed);
+    return _WorkerStream(stream: controller.stream, disposed: () => _closed);
   }
 
   Completer<Object?>? _takeCall(int id) {
@@ -355,7 +356,7 @@ class _WorkerHost {
   void _exited(String? error) {
     if (_stopped.isCompleted) return;
     _stopped.complete();
-    _failure = ShalomWorkerExitedError(error);
+    _failure = ShalomWorkerExitedError(reason: error);
     _finish(_failure!);
   }
 
