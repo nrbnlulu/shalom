@@ -829,3 +829,395 @@ async fn the_serde_runtime_merges_pages_and_notifies_the_first_page_subscription
             .is_none()
     );
 }
+
+mod reuse {
+    //! A watched read reuses the nodes it built before, and its result must
+    //! stay what a full read gives.
+    use std::cell::Cell;
+    use std::collections::HashSet;
+
+    use serde_json::{Map, Value, json};
+    use shalom_runtime::CacheRegistry;
+    use shalom_runtime::cache::NormalizedCache;
+    use shalom_runtime::gc::collect_garbage;
+    use shalom_runtime::json_value::{JsonOutput, SerdeOutput};
+    use shalom_runtime::read_memo::{KeepOutput, ReadMemo};
+    use shalom_runtime::selection::SelectionPlans;
+
+    const SCHEMA: &str = "
+        type Query {
+            sites(first: Int!, after: String): SiteConnection!
+            site(id: ID!): Site
+            owner(id: ID!): Owner
+        }
+        type SiteConnection { pageInfo: PageInfo! edges: [SiteEdge!]! }
+        type SiteEdge { cursor: String! node: Site! }
+        type PageInfo { hasNextPage: Boolean! endCursor: String }
+        type Site { id: ID! name: String! owner: Owner tags: [Tag!]! }
+        type Owner { id: ID! name: String! }
+        type Tag { id: ID! label: String! }
+    ";
+    const NODE: &str = "id name owner { id name } tags { id label }";
+    /// The two watched queries: plain, and with an observed fragment on the node.
+    const WATCHED: [&str; 2] = ["Sites", "SiteCards"];
+
+    /// Counts the reused nodes and list items.
+    #[derive(Default)]
+    struct Counting {
+        restored: Cell<usize>,
+    }
+
+    impl JsonOutput<Value> for &Counting {
+        type Value = Value;
+        fn scalar(&self, value: &Value) -> anyhow::Result<Value> {
+            SerdeOutput.scalar(value)
+        }
+        fn object(&self, fields: Vec<(String, Value)>) -> anyhow::Result<Value> {
+            SerdeOutput.object(fields)
+        }
+        fn list(&self, items: Vec<Value>) -> anyhow::Result<Value> {
+            SerdeOutput.list(items)
+        }
+    }
+
+    impl KeepOutput<Value> for &Counting {
+        type Kept = Value;
+        fn keep(&self, value: Value) -> anyhow::Result<(Value, Option<Value>)> {
+            SerdeOutput.keep(value)
+        }
+        fn restore(&self, kept: &Value) -> anyhow::Result<Value> {
+            self.restored.set(self.restored.get() + 1);
+            Ok(kept.clone())
+        }
+    }
+
+    struct Harness {
+        registry: CacheRegistry,
+        cache: NormalizedCache,
+        plans: SelectionPlans,
+        memos: [ReadMemo<Value>; 2],
+        counting: Counting,
+    }
+
+    fn page_vars(after: Option<&str>) -> Map<String, Value> {
+        let mut vars = Map::from_iter([("first".to_string(), json!(3))]);
+        if let Some(after) = after {
+            vars.insert("after".into(), json!(after));
+        }
+        vars
+    }
+
+    fn id_vars(id: &str) -> Map<String, Value> {
+        Map::from_iter([("id".to_string(), json!(id))])
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let registry = CacheRegistry::from_schema(SCHEMA).unwrap();
+            registry
+                .register_fragment("fragment SiteCard on Site @observe { name owner { id name } }")
+                .unwrap();
+            let connection = |name: &str, node: &str| {
+                format!(
+                    "query {name}($first: Int!, $after: String) {{
+                        sites(first: $first, after: $after) @connection {{
+                            pageInfo {{ hasNextPage endCursor }} edges {{ cursor node {{ {node} }} }}
+                        }}
+                    }}"
+                )
+            };
+            for document in [
+                connection("Sites", NODE),
+                connection("SiteCards", &format!("{NODE} ...SiteCard")),
+                format!("query OneSite($id: ID!) {{ site(id: $id) {{ {NODE} }} }}"),
+                "query OneOwner($id: ID!) { owner(id: $id) { id name } }".to_string(),
+            ] {
+                registry.register_operation(&document).unwrap();
+            }
+            Self {
+                registry,
+                cache: NormalizedCache::new(),
+                plans: SelectionPlans::default(),
+                memos: Default::default(),
+                counting: Counting::default(),
+            }
+        }
+
+        fn write(&mut self, name: &str, vars: &Map<String, Value>, data: &Value) {
+            self.registry
+                .write_operation_to_cache(
+                    &mut self.cache,
+                    name,
+                    None,
+                    Some(vars),
+                    data,
+                    &self.plans,
+                )
+                .unwrap();
+        }
+
+        fn page(&mut self, after: Option<&str>, nodes: &[Value], has_next: bool) {
+            let data = json!({"sites": {
+                "pageInfo": {
+                    "hasNextPage": has_next,
+                    "endCursor": nodes.last().map(|node| format!("c{}", node["id"].as_str().unwrap())),
+                },
+                "edges": nodes.iter().map(edge).collect::<Vec<_>>(),
+            }});
+            self.write("Sites", &page_vars(after), &data);
+        }
+
+        fn end_cursor(&self) -> Option<String> {
+            let read = self
+                .registry
+                .read_operation_from_cache(
+                    &self.cache,
+                    "Sites",
+                    None,
+                    Some(&page_vars(None)),
+                    SerdeOutput,
+                    &self.plans,
+                )
+                .ok()?;
+            read.data["sites"]["pageInfo"]["endCursor"]
+                .as_str()
+                .map(str::to_owned)
+        }
+
+        /// Reads both watched queries. Returns what the first one reused and
+        /// the keys it depends on.
+        fn check(&mut self, context: &str) -> (usize, HashSet<String>) {
+            let mut first = None;
+            for (name, memo) in WATCHED.iter().zip(&mut self.memos) {
+                self.counting.restored.set(0);
+                let vars = page_vars(None);
+                let reused = self.registry.read_operation_reusing(
+                    &self.cache,
+                    name,
+                    None,
+                    Some(&vars),
+                    &self.counting,
+                    &self.plans,
+                    memo,
+                );
+                let full = self.registry.read_operation_from_cache(
+                    &self.cache,
+                    name,
+                    None,
+                    Some(&vars),
+                    SerdeOutput,
+                    &self.plans,
+                );
+                match (reused, full) {
+                    (Ok(reused), Ok(full)) => {
+                        assert_eq!(
+                            reused.data, full.data,
+                            "{name}: data differs after {context}"
+                        );
+                        assert_eq!(
+                            reused.used_refs, full.used_refs,
+                            "{name}: dependencies differ after {context}"
+                        );
+                        assert_eq!(
+                            reused.missing_refs, full.missing_refs,
+                            "{name}: missing keys differ after {context}"
+                        );
+                        first.get_or_insert((self.counting.restored.get(), full.used_refs));
+                    }
+                    (Err(_), Err(_)) => {}
+                    (reused, full) => {
+                        panic!("{name}: only one read failed after {context}: {reused:?} {full:?}")
+                    }
+                }
+            }
+            first.unwrap_or_default()
+        }
+    }
+
+    fn edge(node: &Value) -> Value {
+        json!({"cursor": format!("c{}", node["id"].as_str().unwrap()), "node": node})
+    }
+
+    fn site(id: &str, name: &str) -> Value {
+        json!({"id": id, "name": name, "owner": {"id": "o1", "name": "Ada"}, "tags": []})
+    }
+
+    #[test]
+    fn an_unchanged_node_is_not_rebuilt() {
+        let mut h = Harness::new();
+        let first: Vec<Value> = ["1", "2", "3"].iter().map(|id| site(id, "n")).collect();
+        h.page(None, &first, true);
+        assert_eq!(h.check("the first page").0, 0);
+        assert_eq!(h.check("no change").0, 3);
+
+        h.page(Some("c3"), &[site("4", "n"), site("5", "n")], true);
+        assert_eq!(h.check("a next page").0, 3);
+
+        h.write(
+            "OneSite",
+            &id_vars("2"),
+            &json!({"site": site("2", "renamed")}),
+        );
+        assert_eq!(h.check("one renamed node").0, 4);
+
+        h.write(
+            "OneOwner",
+            &id_vars("o1"),
+            &json!({"owner": {"id": "o1", "name": "Grace"}}),
+        );
+        // Every node shows the owner, so every node is rebuilt.
+        assert_eq!(h.check("a renamed shared owner").0, 0);
+        assert_eq!(h.check("no change").0, 5);
+
+        // Moving nodes does not rebuild them.
+        let moved: Vec<Value> = ["0", "1", "2"]
+            .iter()
+            .map(|id| json!({"id": id, "name": if *id == "2" { "renamed" } else { "n" }, "owner": {"id": "o1", "name": "Grace"}, "tags": []}))
+            .collect();
+        h.page(None, &moved, true);
+        // "1" and "2" from the page, "3", "4" and "5" kept below it.
+        assert_eq!(h.check("a refetch with a new row on top").0, 5);
+    }
+
+    /// Deterministic, so a failure reproduces.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % bound as u64) as usize
+        }
+
+        fn site(&mut self) -> Value {
+            let owner = match self.below(4) {
+                0 => Value::Null,
+                id => self.owner(id),
+            };
+            let tags: Vec<Value> = (0..self.below(3))
+                .map(|_| {
+                    let id = self.below(3);
+                    json!({"id": format!("t{id}"), "label": format!("label {}", self.below(2))})
+                })
+                .collect();
+            json!({
+                "id": format!("{}", self.below(9)),
+                "name": format!("name {}", self.below(3)),
+                "owner": owner,
+                "tags": tags,
+            })
+        }
+
+        fn owner(&mut self, id: usize) -> Value {
+            json!({"id": format!("o{id}"), "name": format!("owner {}", self.below(2))})
+        }
+
+        /// Sites with distinct ids, as one response would hold.
+        fn sites(&mut self, count: usize) -> Vec<Value> {
+            let mut sites: Vec<Value> = Vec::new();
+            while sites.len() < count {
+                let site = self.site();
+                if sites.iter().all(|other| other["id"] != site["id"]) {
+                    sites.push(site);
+                }
+            }
+            sites
+        }
+    }
+
+    #[test]
+    fn reusing_reads_match_full_reads_across_random_changes() {
+        for seed in [1, 7, 42] {
+            let mut r = Random(seed);
+            let mut h = Harness::new();
+            let mut watched = HashSet::new();
+            let mut reused = 0;
+            for step in 0..400 {
+                let change = match r.below(10) {
+                    0 | 1 => {
+                        let nodes = r.sites(3);
+                        let has_next = r.below(4) != 0;
+                        h.page(None, &nodes, has_next);
+                        "a first page"
+                    }
+                    2 | 3 => {
+                        if let Some(after) = h.end_cursor() {
+                            let nodes = r.sites(2);
+                            let has_next = r.below(2) == 0;
+                            h.page(Some(&after), &nodes, has_next);
+                        }
+                        "a next page"
+                    }
+                    4 => {
+                        let node = r.site();
+                        let at_end = r.below(2) == 0;
+                        h.registry
+                            .insert_connection_edge(
+                                &mut h.cache,
+                                "Sites",
+                                Some(&page_vars(None)),
+                                &edge(&node),
+                                at_end,
+                                &h.plans,
+                            )
+                            .unwrap();
+                        "an inserted edge"
+                    }
+                    5 => {
+                        let id = format!("{}", r.below(9));
+                        h.registry
+                            .remove_connection_node(
+                                &mut h.cache,
+                                "Sites",
+                                Some(&page_vars(None)),
+                                &id,
+                            )
+                            .unwrap();
+                        "a removed edge"
+                    }
+                    6 => {
+                        let id = match r.below(3) {
+                            0 => format!("o{}", r.below(4)),
+                            1 => format!("t{}", r.below(3)),
+                            _ => format!("{}", r.below(9)),
+                        };
+                        h.cache.delete(&id);
+                        "a deleted entity"
+                    }
+                    7 => {
+                        let node = r.site();
+                        let id = node["id"].as_str().unwrap().to_owned();
+                        h.write("OneSite", &id_vars(&id), &json!({"site": node}));
+                        "a node written by another query"
+                    }
+                    8 => {
+                        let id = r.below(4);
+                        let owner = r.owner(id);
+                        h.write(
+                            "OneOwner",
+                            &id_vars(&format!("o{id}")),
+                            &json!({"owner": owner}),
+                        );
+                        "an owner written by another query"
+                    }
+                    _ => {
+                        if r.below(3) == 0 {
+                            h.registry
+                                .evict_from_cache(&mut h.cache, "Sites", Some(&page_vars(None)))
+                                .unwrap();
+                            "an eviction"
+                        } else {
+                            collect_garbage(&mut h.cache, &watched);
+                            "a garbage collection"
+                        }
+                    }
+                };
+                let (restored, used) = h.check(&format!("{change} (seed {seed}, step {step})"));
+                reused += restored;
+                watched = used;
+            }
+            assert!(reused > 0, "seed {seed} never reused a node");
+        }
+    }
+}

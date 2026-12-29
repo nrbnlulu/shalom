@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -39,6 +39,9 @@ struct Reuse<'m, V> {
     items: RefCell<&'m mut dyn Items<V>>,
     /// Sources of the items being built, innermost last.
     building: RefCell<Vec<ItemSources>>,
+    /// Set while reading a `@connection` field. Its list holds embedded
+    /// edges, so what can be reused is the node inside each of them.
+    in_connection: Cell<bool>,
 }
 
 impl<'a> CacheReader<'a> {
@@ -123,6 +126,9 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 refs.insert(field_ref_key);
             }
 
+            if let Some(reuse) = reuse {
+                reuse.in_connection.set(selection.connection);
+            }
             let value = self.read_field(
                 plans,
                 &selection,
@@ -132,9 +138,12 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 refs,
                 missing_refs,
                 reuse,
-            )?;
+            );
+            if let Some(reuse) = reuse {
+                reuse.in_connection.set(false);
+            }
 
-            output.push((response_name, value));
+            output.push((response_name, value?));
         }
 
         self.output.object(output)
@@ -261,8 +270,28 @@ impl<'a, S: ShalomCacheValue, O: JsonOutput<S>> CacheReader<'a, S, O> {
                 )),
             },
             SelectionKind::Object(_) | SelectionKind::Union(_) | SelectionKind::Interface(_) => {
-                match cached_value {
-                    CacheValue::Ref(_) | CacheValue::Object(_) => self.read_object(
+                match (cached_value, reuse, &selection.kind) {
+                    // The connection, its edges and its page info are embedded,
+                    // so the first entity below a connection is an edge's node.
+                    (CacheValue::Ref(entity), Some(reuse), SelectionKind::Object(obj))
+                        if reuse.in_connection.get() && reuse.building.borrow().is_empty() =>
+                    {
+                        let plan =
+                            plans.object(selection, &obj.common.schema_typename, &self.global_ctx);
+                        self.read_reusable_item(
+                            plans,
+                            selection,
+                            plan,
+                            cached_value,
+                            entity,
+                            parent_ref_key,
+                            field_segment,
+                            refs,
+                            missing_refs,
+                            reuse,
+                        )
+                    }
+                    (CacheValue::Ref(_) | CacheValue::Object(_), ..) => self.read_object(
                         plans,
                         selection,
                         cached_value,
@@ -829,6 +858,7 @@ impl<'a, S: ShalomCacheValue, O: KeepOutput<S>> CacheReader<'a, S, O> {
         let reuse = Reuse {
             items: RefCell::new(&mut items),
             building: RefCell::default(),
+            in_connection: Cell::new(false),
         };
         self.read_operation_reusing(op_ctx, plans, Some(&reuse))
     }
@@ -845,6 +875,7 @@ impl<'a, S: ShalomCacheValue, O: KeepOutput<S>> CacheReader<'a, S, O> {
         let reuse = Reuse {
             items: RefCell::new(&mut items),
             building: RefCell::default(),
+            in_connection: Cell::new(false),
         };
         self.read_fragment_reusing(fragment, root_ref, plans, Some(&reuse))
     }
