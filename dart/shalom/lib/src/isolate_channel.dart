@@ -21,6 +21,7 @@ Future<(ChannelSend, void Function())> startWorker(
   required void Function(String? error) onExit,
 }) async {
   final port = ReceivePort();
+  final errors = ReceivePort();
   final ready = Completer<SendPort>();
   String? failure;
   port.listen((message) {
@@ -29,6 +30,7 @@ Future<(ChannelSend, void Function())> startWorker(
         ready.complete(message);
       case null:
         port.close();
+        errors.close();
         if (!ready.isCompleted) {
           ready.completeError(StateError(failure ?? 'Worker exited'));
         }
@@ -39,12 +41,11 @@ Future<(ChannelSend, void Function())> startWorker(
         onMessage(message);
     }
   });
-  final errors = ReceivePort();
   errors.listen((error) {
     final [Object? message, Object? stack] = error as List;
     onError(RemoteError('$message', '$stack'), StackTrace.fromString('$stack'));
   });
-  await Isolate.spawn(
+  final isolate = Isolate.spawn(
     _boot,
     (port.sendPort, entry),
     onError: errors.sendPort,
@@ -52,10 +53,21 @@ Future<(ChannelSend, void Function())> startWorker(
     errorsAreFatal: false,
     debugName: 'shalom-worker',
   );
-  final send = await ready.future;
+  late final Isolate worker;
+  late final SendPort send;
+  try {
+    ready.future.ignore(); // Exit may race the spawn future.
+    worker = await isolate;
+    send = await ready.future;
+  } catch (_) {
+    port.close();
+    errors.close();
+    rethrow;
+  }
   return (
     send.send,
     () {
+      worker.kill(priority: Isolate.immediate);
       port.close();
       errors.close();
     },

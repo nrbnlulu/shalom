@@ -175,7 +175,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   static JsonObject _copy(JsonObject value) => immutableCacheData(value);
 
   void _live() {
-    if (_disposed) throw StateError('Client has been disposed');
+    if (_disposed) throw ShalomClientDisposedError();
   }
 
   ConnectionField? _connection(String name) {
@@ -1175,6 +1175,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
               ]);
             }
             if (_disposed || generation != _generation) {
+              _live();
               throw StateError('Client closed during mutation');
             }
             final result = _cache.read(name, variables: vars) ?? data;
@@ -1206,6 +1207,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
             }
         }
       }
+      _live();
       throw StateError('Client closed during mutation');
     } finally {
       _mutations.remove(stop);
@@ -1288,7 +1290,11 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     _cache = _open();
   }
 
-  Future<void> dispose() async {
+  /// Stops accepting work immediately. On worker clients a positive
+  /// [mutationDrainTimeout] gives already submitted mutations up to this long
+  /// to reply before shutdown. The first dispose call sets the deadline.
+  /// Other clients ignore the timeout. Shutdown never replays mutations.
+  Future<void> dispose({Duration mutationDrainTimeout = Duration.zero}) async {
     if (_disposed) return;
     _disposed = true;
     _gc.cancel();
