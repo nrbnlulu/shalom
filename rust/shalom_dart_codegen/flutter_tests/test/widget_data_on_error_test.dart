@@ -100,6 +100,70 @@ class _PlainShelter extends $ShelterSubscription {
       Text('animal ${data.shelterAnimals.$__typename}');
 }
 
+/// Opts in and shows exactly what `buildState` receives.
+class _StateUser extends _PlainUser {
+  const _StateUser({required super.variables, super.executionPolicy});
+
+  @override
+  Widget buildState(
+    BuildContext context, {
+    required UserWidgetData? data,
+    required Object? error,
+    required bool fromPreviousVariables,
+  }) => Text(
+    'data=${data?.user?.name} '
+    'error=${error == null ? null : _reason(error)} '
+    'previous=$fromPreviousVariables',
+  );
+}
+
+class _StateShelter extends _PlainShelter {
+  const _StateShelter({super.retryDelay});
+
+  @override
+  Widget buildState(
+    BuildContext context, {
+    required ShelterSubscriptionData? data,
+    required Object? error,
+    required bool fromPreviousVariables,
+  }) => Text(
+    'data=${data?.shelterAnimals.$__typename} '
+    'error=${error == null ? null : _reason(error)} '
+    'previous=$fromPreviousVariables',
+  );
+}
+
+/// The example from the docs: keep the rows and add a notice.
+class _NoticeUser extends _PlainUser {
+  const _NoticeUser({required super.variables});
+
+  @override
+  Widget buildState(
+    BuildContext context, {
+    required UserWidgetData? data,
+    required Object? error,
+    required bool fromPreviousVariables,
+  }) {
+    if (data == null) {
+      return super.buildState(
+        context,
+        data: data,
+        error: error,
+        fromPreviousVariables: fromPreviousVariables,
+      );
+    }
+    return Column(
+      children: [
+        if (fromPreviousVariables)
+          const Text('loading new rows')
+        else if (error != null)
+          const Text('refresh failed'),
+        buildData(context, data),
+      ],
+    );
+  }
+}
+
 class _Screen {
   _Screen(this.tester, this.client, this.link);
   final WidgetTester tester;
@@ -116,7 +180,11 @@ class _Screen {
     ),
   );
 
-  String get text => tester.widget<Text>(find.byType(Text)).data!;
+  List<String> get texts => [
+    for (final text in tester.widgetList<Text>(find.byType(Text))) text.data!,
+  ];
+
+  String get text => texts.join(' | ');
 
   Future<void> _until(bool Function() done, String what) async {
     for (var i = 0; i < 300 && !done(); i++) {
@@ -260,6 +328,147 @@ void main() {
         await screen.show(const ShelterSubscription());
         await screen.requested(2);
         await screen.answer(_animal('Dog'), 'Dog');
+      });
+    });
+  });
+
+  group('buildState receives', () {
+    testWidgets('query: held data with the error, and whose data it is', (
+      tester,
+    ) async {
+      await run(tester, (screen) async {
+        // First load.
+        await screen.show(const _StateUser(variables: one));
+        expect(screen.text, 'data=null error=null previous=false');
+        // Data.
+        await screen.answer(
+          _user('1', 'Alice'),
+          'data=Alice error=null previous=false',
+        );
+        // An error after data for the same variables: both.
+        await screen.refetch();
+        await screen.answer(_denied, 'data=Alice error=denied previous=false');
+        // Recovered, with the data it had before the error.
+        await screen.refetch();
+        await screen.answer(
+          _user('1', 'Alice'),
+          'data=Alice error=null previous=false',
+        );
+        await screen.refetch();
+        await screen.answer(
+          _offline,
+          'data=Alice error=OFFLINE previous=false',
+        );
+        // Variables changed and loading: what is held is marked as previous.
+        await screen.show(const _StateUser(variables: two));
+        await screen.requested(5);
+        expect(screen.text, 'data=Alice error=OFFLINE previous=true');
+        await screen.answer(
+          _user('2', 'Bob'),
+          'data=Bob error=null previous=false',
+        );
+        await screen.show(const _StateUser(variables: three));
+        await screen.requested(6);
+        expect(screen.text, 'data=Bob error=null previous=true');
+        // Variables changed and failed: the previous data is not handed over
+        // with an error that belongs to other variables.
+        await screen.answer(_denied, 'data=null error=denied previous=false');
+        // Variables changed while an error without data is held.
+        await screen.show(const _StateUser(variables: four));
+        await screen.requested(7);
+        expect(screen.text, 'data=null error=denied previous=true');
+        await screen.answer(
+          _user('4', 'Dan'),
+          'data=Dan error=null previous=false',
+        );
+        // The same variables observed again are not previous variables.
+        await screen.show(
+          const _StateUser(variables: four, executionPolicy: .networkFirst),
+        );
+        await screen.requested(8);
+        expect(screen.text, 'data=Dan error=null previous=false');
+        // An error for them keeps their data.
+        await screen.answer(_denied, 'data=Dan error=denied previous=false');
+      });
+    });
+
+    testWidgets('query: nothing marked as previous when nothing is held', (
+      tester,
+    ) async {
+      await run(tester, (screen) async {
+        await screen.show(const _StateUser(variables: one));
+        await screen.requested(1);
+        await screen.show(const _StateUser(variables: two));
+        await screen.requested(2);
+        expect(screen.text, 'data=null error=null previous=false');
+        // An error with no data.
+        await screen.answer(_offline, 'data=null error=OFFLINE previous=false');
+      });
+    });
+
+    testWidgets('query: going back to the variables the data belongs to', (
+      tester,
+    ) async {
+      await run(tester, (screen) async {
+        await screen.show(
+          const _StateUser(variables: one, executionPolicy: .networkFirst),
+        );
+        await screen.requested(1);
+        await screen.answer(
+          _user('1', 'Alice'),
+          'data=Alice error=null previous=false',
+        );
+        await screen.show(
+          const _StateUser(variables: two, executionPolicy: .networkFirst),
+        );
+        await screen.requested(2);
+        expect(screen.text, 'data=Alice error=null previous=true');
+        await screen.show(
+          const _StateUser(variables: one, executionPolicy: .networkFirst),
+        );
+        await screen.requested(3);
+        expect(screen.text, 'data=Alice error=null previous=false');
+      });
+    });
+
+    testWidgets('subscription: held data with the error', (tester) async {
+      await run(tester, (screen) async {
+        await screen.show(
+          const _StateShelter(
+            retryDelay: RetryDelay.after(Duration(milliseconds: 20)),
+          ),
+        );
+        expect(screen.text, 'data=null error=null previous=false');
+        await screen.requested(1);
+        await screen.answer(
+          _animal('Dog'),
+          'data=Dog error=null previous=false',
+        );
+        await screen.answer(_offline, 'data=Dog error=OFFLINE previous=false');
+        await screen.requested(2);
+        await screen.answer(
+          _animal('Cat'),
+          'data=Cat error=null previous=false',
+        );
+      });
+    });
+
+    testWidgets('the docs example keeps the rows and adds a notice', (
+      tester,
+    ) async {
+      await run(tester, (screen) async {
+        await screen.show(const _NoticeUser(variables: one));
+        expect(screen.texts, ['loading']);
+        await screen.answer(_user('1', 'Alice'), 'name Alice');
+        await screen.refetch();
+        await screen.answer(_denied, 'refresh failed | name Alice');
+        await screen.refetch();
+        await screen.answer(_user('1', 'Alicia'), 'name Alicia');
+        await screen.show(const _NoticeUser(variables: two));
+        await screen.requested(4);
+        expect(screen.texts, ['loading new rows', 'name Alicia']);
+        // The new variables fail: no rows of other variables under the error.
+        await screen.answer(_offline, 'error OFFLINE');
       });
     });
   });
