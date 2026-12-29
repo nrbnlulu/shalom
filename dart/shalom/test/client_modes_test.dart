@@ -321,8 +321,8 @@ void _clientTests({required bool worker}) {
     );
     await _until(() => watcher.events.last is GraphQLError<_Data>);
     await watcher.subscription.cancel();
-    // A request the worker sent before it saw the cancellation may still land.
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Answered after the cancellation was handled, also by the worker.
+    expect(await client.getAllObservers(), isEmpty);
     final sent = link.requests.length;
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(link.requests, hasLength(sent));
