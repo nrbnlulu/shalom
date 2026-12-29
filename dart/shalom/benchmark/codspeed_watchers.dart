@@ -95,7 +95,7 @@ Future<void> main(List<String> args) async {
     stdout.writeln('ready');
     await for (final command
         in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
-      if (command != 'write') {
+      if (command != 'write' && command != 'upsert') {
         throw FormatException('Unknown command: $command');
       }
       done = Completer<void>();
@@ -115,7 +115,16 @@ Future<void> main(List<String> args) async {
         (_) => tick(),
       );
       try {
-        await client.writeOperation(data: payload).timeout(timeout);
+        // The first warm-up populates the cache for both workloads.
+        if (command == 'write' || revision == 1) {
+          await client.writeOperation(data: payload).timeout(timeout);
+        } else if (!client.upsertJsonListItem(
+          name: 'Items',
+          path: const ['items'],
+          item: items.first,
+        )) {
+          throw StateError('Missing seeded list');
+        }
         await done.future.timeout(timeout);
         tick();
       } finally {

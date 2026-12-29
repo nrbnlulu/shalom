@@ -81,6 +81,13 @@ class _WebValues {
         return slot((a as JSBoxedDartObject).toDart).toJS;
       case 'retain':
         return snapshotJson(value(a))?.toJSBox;
+      case 'keep':
+        // A value that cannot be frozen is still delivered, just not reused.
+        try {
+          return snapshotJson(value(a))?.toJSBox;
+        } on FormatException {
+          return null;
+        }
       case 'isMap':
         return (value(a) is Map).toJS;
       case 'field':

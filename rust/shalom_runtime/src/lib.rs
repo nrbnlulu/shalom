@@ -6,6 +6,7 @@ pub mod gc;
 pub mod json_value;
 pub mod normalization;
 pub mod read;
+pub mod read_memo;
 mod ref_tracking;
 pub mod runtime;
 pub mod sansio_protocols;

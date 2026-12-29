@@ -85,12 +85,80 @@ include backend selection, per-update delivery times and native timer gaps.
 Using the native AOT fixture above, append `rewrite` or `delta` to the
 `dartaotruntime` command. Both update the first item's title and wait for the
 last of ten watchers. `rewrite` reads the cached list, finds the ID, and
-writes the full response; `delta` passes just the changed item. Both still
-project the full watched list for delivery.
+writes the full response; `delta` passes just the changed item. Both paths
+projected the full watched list in the original measurement.
 
 On one Linux x64 run with 10,000 items and ten measured updates after three
 warm-ups, median delivery was **214 ms** for read/merge/write and **81 ms**
 for the delta. These timings include observer delivery and exclude transport.
+
+## Generated list observers (#196)
+
+Linux x64, i7-12700KF, Dart 3.13.2 native AOT, release Rust. One process
+per revision, four warm-ups and 40 measured updates per configuration.
+The generated `Alerts` query selects an ID, text, a `Point` custom scalar
+and a nested union. Each upsert changes text on one of five distributed
+IDs. Identical replays between samples must stay silent. All observers
+share a projection and have independent generated decoders.
+
+**Write only**, no watches, p50/p95 microseconds:
+
+| Rows | #193 (`89c64f5`) | #197 (`8969d8d`) | Sparse delivery |
+|---:|---:|---:|---:|
+| 100 | 12/18 | 25/28 | 26/30 |
+| 3,000 | 12/14 | 12/16 | 13/17 |
+| 10,000 | 25/43 | 26/50 | 22/39 |
+
+**Upsert through last listener**, p50/p95 microseconds. The final two
+columns split the new path at the synchronous return from upsert. The
+synchronous portion includes projection and bridge work. Percentiles are
+computed separately and need not add up.
+
+| Rows | Watches | #193 | #197 | Sparse delivery | Sync | After return |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 1 | 600/937 | 332/541 | 34/70 | 30/58 | 6/15 |
+| 100 | 10 | 917/1084 | 655/748 | 48/57 | 21/27 | 27/31 |
+| 3,000 | 1 | 16938/17957 | 8135/8932 | 70/85 | 57/72 | 14/17 |
+| 3,000 | 10 | 28644/31448 | 19866/23400 | 78/113 | 25/32 | 53/81 |
+| 10,000 | 1 | 77263/88785 | 42351/46418 | 46/76 | 36/62 | 12/13 |
+| 10,000 | 10 | 111226/123846 | 87250/101274 | 146/175 | 39/66 | 108/124 |
+
+At 10,000 rows and ten listeners, a separate instrumented run counted
+the following for the first measured update (index zero). Byte counts
+sum command, packed input, control reply, key and literal buffers. The
+bridge passes Dart handles, so bytes alone miss most of the work. Slot
+writes count `_set` callbacks. Container allocations count `_list` and
+`_object` callbacks only; generated row counts use one scalar decode per
+row. These are partial allocation counts, excluding VM and Rust internals.
+
+| Revision | Rows projected | Buffer bytes | Slot writes | Bridge lists + maps | Generated rows |
+|---|---:|---:|---:|---:|---:|
+| #193 | 10,000 | 287 | 150,002 | 40,003 | 100,000 |
+| #197 | 1 | 281 | 10,016 | 7 | 100,000 |
+| Sparse delivery | 1 | 300 | 20 | 10 | 10 |
+
+The reverse dependency index costs memory and setup time. Structural
+changes rebuild it: the single 10,000-row append control took 70.6 ms
+with one listener versus 45.0 ms on #197, and 71.0 ms with ten versus
+87.1 ms. Only the appended row decoded per listener. The sparse path
+requires a complete single root list of concrete identified objects and
+stable dependencies. Other shapes use full reads. The ID lookup still
+scans the list; Dart copies the directory of 64-row pages and touched
+pages. These measurements exclude network, rendering and Android input.
+
+Regenerate the query before compiling the benchmark, from the repo root:
+
+```bash
+cargo build --release -j2 -p shalom_ffi
+lib="$PWD/target/release/libshalom_ffi.so"
+CARGO_BUILD_JOBS=2 cargo test -j2 -p shalom_dart_codegen --test usecases_test test_updateable_dart -- --test-threads=2
+cd rust/shalom_dart_codegen/dart_tests
+bench_parent=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
+mkdir -p "$bench_parent"
+bench_dir=$(mktemp -d "$bench_parent/shalom-bench.XXXXXX")
+dart compile exe test/updateable/benchmark.dart -o "$bench_dir/alerts-bench"
+"$bench_dir/alerts-bench" "$lib" 40
+```
 
 ## Connection pagination versus one query per page
 
@@ -216,8 +284,10 @@ taskset -c 0-7 dartaotruntime "$out/merged.aot" "$lib"
 
 ## Dart client CI measurements
 
-The **Dart client** CodSpeed job measures elapsed time from a changed write
-through delivery to the last of ten watchers, at 1,000 and 10,000 items. It
+The **Dart client** CodSpeed job separately measures full writes and single-item
+upserts through delivery to the last of ten watchers at 1,000 and 10,000 items.
+Both use a JSON wrapper; the generated decoder benchmark above measures typed
+object reuse. The CI job
 compiles Shalom and the Dart fixture ahead of time, starts a client per size,
 warms it with three writes, then measures ten more. The Python CodSpeed
 fixture times a command and acknowledgment over a pipe to the warm Dart

@@ -1004,6 +1004,11 @@ fn parse_operation(
         .directives
         .iter()
         .any(|d| d.name.as_str() == "updateable");
+    let updateable_directives = updateable.then(|| {
+        let mut directives = op.directives.clone();
+        directives.0.retain(|d| d.name.as_str() == "updateable");
+        directives
+    });
     {
         let op_mut = op.make_mut();
         inject_typename_in_selection_set(schema, &mut op_mut.selection_set, global_ctx);
@@ -1029,6 +1034,11 @@ fn parse_operation(
         );
     }
     let network_sdl = network_op.to_string();
+    // Keep the client-only list marker in the registration document so the
+    // observer can prepare its index at hydration. It must not reach the link.
+    if let Some(directives) = updateable_directives {
+        op.make_mut().directives.0.extend(directives.0);
+    }
     let op_sdl = op.to_string();
 
     let mut query = fragment_sdls.join("\n");

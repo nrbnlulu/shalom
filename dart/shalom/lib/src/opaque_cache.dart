@@ -88,6 +88,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     String? anchor,
     List<String>? listPath,
     int? watch,
+    bool patch = false,
     int? start,
     int? end,
     bool? last,
@@ -100,6 +101,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       'anchor': ?anchor,
       'listPath': ?listPath,
       'watch': ?watch,
+      if (patch) 'patch': true,
       'start': ?start,
       'end': ?end,
       'last': ?last,
@@ -198,21 +200,62 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _refresh(
     _Projection group, {
+    bool patch = false,
     bool compare = false,
     NetworkDelivery? delivery,
     bool onlyOrigin = false,
   }) {
-    final result = _project(
-      _command(
-        'read',
-        name: group.name,
-        vars: group.variables,
-        anchor: group.anchor,
-        watch: group.id,
-      ),
-      freeze: true,
+    final previous = group.current;
+    final requestPatch =
+        patch &&
+        group.anchor == null &&
+        previous != null &&
+        previous.length == 1 &&
+        previous.values.single is SnapshotList;
+    var raw = _command(
+      'read',
+      name: group.name,
+      vars: group.variables,
+      anchor: group.anchor,
+      watch: group.id,
+      patch: requestPatch,
     );
-    final snapshot = result as JsonObject?;
+    final JsonObject? snapshot;
+    if (requestPatch && raw is JsonObject && raw[r'$rows'] is JsonObject) {
+      final field = (raw[r'$rows'] as JsonObject).entries.single;
+      final rows = previous[field.key] as SnapshotList<Object?>;
+      final changes = <int, Object?>{};
+      for (final entry in (field.value as JsonObject).entries) {
+        final index = int.parse(entry.key);
+        final value = snapshotJson(entry.value, 2);
+        if (!equalCacheValues(rows[index], value)) changes[index] = value;
+      }
+      if (changes.isEmpty) {
+        group.validatedAt = _revision;
+        return;
+      }
+      compare = false;
+      snapshot = sealOwnedMap({field.key: rows.replace(changes)});
+    } else {
+      // A structural fallback can re-project previously patched rows because
+      // Rust's full-read memo still holds the last full snapshot. Preserve
+      // equal rows in place so the next update keeps their typed identities.
+      if (requestPatch && raw is JsonObject) {
+        final field = previous.entries.single;
+        final old = field.value as SnapshotList<Object?>;
+        final next = raw[field.key];
+        if (next is List) {
+          final rows = List<Object?>.generate(next.length, (i) {
+            final item = next[i];
+            return i < old.length && equalCacheValues(old[i], item)
+                ? old[i]
+                : item;
+          }, growable: false);
+          raw = {...raw, field.key: rows};
+        }
+      }
+      snapshot = _project(raw, freeze: true) as JsonObject?;
+    }
     group.validatedAt = _revision;
     final deleted =
         snapshot == null &&
@@ -452,7 +495,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
       );
       if (result == null) return false;
       _revision++;
-      _publish(result);
+      _publish(result, patch: true);
       return true;
     } finally {
       _busy = false;
@@ -595,6 +638,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _publish(
     Object? result, {
+    bool patch = false,
     _Projection? source,
     NetworkDelivery? delivery,
   }) {
@@ -605,7 +649,8 @@ final class _OpaqueCache implements OpaqueCacheApi {
         if (group == null) continue;
         _refreshListeners(
           group,
-          compare: group.anchor != null,
+          patch: patch,
+          compare: group.anchor != null || patch,
           delivery: identical(group, source) ? delivery : null,
         );
       }
@@ -620,6 +665,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
 
   void _refreshListeners(
     _Projection group, {
+    bool patch = false,
     bool compare = false,
     NetworkDelivery? delivery,
     bool onlyOrigin = false,
@@ -627,6 +673,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
     try {
       _refresh(
         group,
+        patch: patch,
         compare: compare,
         delivery: delivery,
         onlyOrigin: onlyOrigin,
@@ -648,15 +695,15 @@ final class _OpaqueCache implements OpaqueCacheApi {
       changes();
     } finally {
       _batch = false;
-    }
-    _enter();
-    try {
-      // Refreshing can retire a deleted fragment and remove it from _byId.
-      for (final group in _byId.values.toList()) {
-        _refreshListeners(group, compare: true);
+      _enter();
+      try {
+        // Refresh even when replay throws after restoring the checkpoint.
+        for (final group in _byId.values.toList()) {
+          _refreshListeners(group, compare: true);
+        }
+      } finally {
+        _busy = false;
       }
-    } finally {
-      _busy = false;
     }
   }
 
@@ -665,8 +712,15 @@ final class _OpaqueCache implements OpaqueCacheApi {
     _finishPending();
     _enter();
     try {
-      if (action == 1) _revision++;
       _command('checkpoint', watch: action);
+      if (action == 1) {
+        _revision++;
+        if (!_batch) {
+          for (final group in _byId.values.toList()) {
+            _refreshListeners(group, compare: true);
+          }
+        }
+      }
     } finally {
       _busy = false;
     }

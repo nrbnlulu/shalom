@@ -1,3 +1,9 @@
+## 0.1.13
+
+- Deliver existing-entity updates to compatible watched lists as sparse patches. Regenerate `@updateable` queries to reuse unchanged typed objects within the same isolate.
+- Add the opt-in native `useWorkerIsolate` client mode. Use `upsertJsonListItemAsync` and `getOpaqueCacheStats` with the worker. Results crossing isolates do not retain identity across emissions.
+- Update the native runtime to `shalom_runtime` 0.1.11 and `shalom_core` 0.1.7. Rebuild and deploy the matching WebAssembly module for web apps.
+
 ## 0.1.12
 
 - Use opaque Dart cache values on native and web, removing the Flutter Rust Bridge codec cache and reducing cache-update and observer-delivery overhead.

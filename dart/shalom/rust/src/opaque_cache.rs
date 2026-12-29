@@ -14,6 +14,7 @@ use shalom_runtime::{
     cache::{CacheLocator, NormalizedCache},
     gc::{SubscriptionTracker, collect_garbage},
     json_value::JsonOutput,
+    read_memo::{ListIndex, ReadMemo},
     selection::SelectionPlans,
 };
 use std::{
@@ -26,7 +27,7 @@ flutter_rust_bridge::frb_generated_rust_opaque_dart2rust!();
 use crate::dart_value::Handle;
 #[cfg(not(target_family = "wasm"))]
 use crate::dart_value::PackedInput;
-use crate::dart_value::{Callbacks, Counts, Scalar, Scope};
+use crate::dart_value::{Callbacks, Counts, Leaf, Scalar, Scope};
 #[cfg(not(target_family = "wasm"))]
 type Reply = extern "C" fn(*const u8, usize) -> Handle;
 type Cache = NormalizedCache<Scalar>;
@@ -44,6 +45,10 @@ struct Owner {
     runtime: CacheRegistry,
     cache: Cache,
     plans: SelectionPlans,
+    // List items each watch can reuse on its next read.
+    memos: HashMap<i64, ReadMemo<Rc<Leaf>>>,
+    indexes: HashMap<i64, ListIndex>,
+    last_upsert: HashSet<String>,
     deps: HashMap<i64, HashSet<String>>,
     // Embedded fragment watches also pin their backing record/root field for GC.
     backing_keys: HashMap<i64, String>,
@@ -65,6 +70,8 @@ struct Command {
     list_path: Option<Vec<String>>,
     #[serde(default)]
     watch: i64,
+    #[serde(default)]
+    patch: bool,
     #[serde(default)]
     start: i64,
     #[serde(default)]
@@ -136,7 +143,13 @@ impl Owner {
                 };
                 #[cfg(not(target_family = "wasm"))]
                 input.release_unselected(&scope);
-                changed.map_or(Value::Null, |keys| self.affected(&keys))
+                changed.map_or(Value::Null, |keys| {
+                    let affected = self.affected(&keys);
+                    if c.op == "upsertListItem" {
+                        self.last_upsert = keys;
+                    }
+                    affected
+                })
             } else {
                 if c.start == 0 {
                     self.stage = Some(Stage {
@@ -161,7 +174,8 @@ impl Owner {
                     &self.plans,
                 )?);
                 if c.last {
-                    let stage = self.stage.take().expect("stage checked above");
+                    let mut stage = self.stage.take().expect("stage checked above");
+                    stage.cache.keep_unchanged_stamps(&self.cache);
                     #[cfg(not(target_family = "wasm"))]
                     stage.input.release_unselected(&scope);
                     self.cache = stage.cache;
@@ -176,15 +190,62 @@ impl Owner {
         let vars = c.vars.as_ref();
         Ok({
             let scope = Scope::new(&self.callbacks, &self.counts);
-            let result = self.runtime.read_operation_from_cache(
-                &self.cache,
-                &c.name,
-                c.anchor.as_deref(),
-                vars,
-                &scope,
-                &self.plans,
-            )?;
+            if c.patch
+                && let Some(index) = self.indexes.get(&c.watch)
+                && let Some(patch) = self.runtime.list_patch(
+                    &self.cache,
+                    vars,
+                    &scope,
+                    &self.plans,
+                    index,
+                    &self.last_upsert,
+                    &self.deps[&c.watch],
+                )?
+            {
+                let result = (&scope).object(vec![("$rows".into(), patch)])?;
+                return scope.resolve_output(result);
+            }
+            if c.watch != 0 {
+                self.memos.entry(c.watch).or_default();
+            }
+            let previous = self.indexes.remove(&c.watch);
+            let result = match self.memos.get_mut(&c.watch) {
+                Some(memo) => self.runtime.read_operation_reusing(
+                    &self.cache,
+                    &c.name,
+                    c.anchor.as_deref(),
+                    vars,
+                    &scope,
+                    &self.plans,
+                    memo,
+                )?,
+                None => self.runtime.read_operation_from_cache(
+                    &self.cache,
+                    &c.name,
+                    c.anchor.as_deref(),
+                    vars,
+                    &scope,
+                    &self.plans,
+                )?,
+            };
             let complete = result.missing_refs.is_empty();
+            if c.watch != 0
+                && complete
+                && c.anchor.is_none()
+                // Plain watches pay for the index only once they use upserts.
+                // Prepare declared updateable queries for their first delta.
+                && (c.patch || previous.is_some() || self.runtime.operation_by_name(&c.name)?.updateable)
+                && let Some(index) = self.runtime.index_list(
+                    &self.cache,
+                    &c.name,
+                    vars,
+                    &self.plans,
+                    &self.memos[&c.watch],
+                    previous,
+                )
+            {
+                self.indexes.insert(c.watch, index);
+            }
             if c.watch != 0 {
                 let mut deps = result.used_refs;
                 deps.extend(result.missing_refs);
@@ -242,6 +303,8 @@ impl Owner {
                 Value::Null
             }
             "unwatch" => {
+                self.indexes.remove(&c.watch);
+                self.memos.remove(&c.watch);
                 self.embedded_anchors.remove(&c.watch);
                 self.tracker.unsubscribe(self.backing_keys.remove(&c.watch));
                 if let Some(d) = self.deps.remove(&c.watch) {
@@ -296,7 +359,8 @@ impl Owner {
                             .checkpoint
                             .as_ref()
                             .ok_or_else(|| anyhow!("No checkpoint"))?
-                            .clone()
+                            .clone();
+                        self.indexes.clear();
                     }
                     2 => self.checkpoint = None,
                     _ => bail!("Invalid checkpoint"),
@@ -328,6 +392,9 @@ fn open(runtime: usize, grace: u64, callbacks: Callbacks) -> Owner {
         backing_keys: Default::default(),
         embedded_anchors: Default::default(),
         plans: Default::default(),
+        memos: Default::default(),
+        indexes: Default::default(),
+        last_upsert: Default::default(),
         tracker: SubscriptionTracker::new(Duration::from_millis(grace)),
         counts: Rc::default(),
         callbacks,
