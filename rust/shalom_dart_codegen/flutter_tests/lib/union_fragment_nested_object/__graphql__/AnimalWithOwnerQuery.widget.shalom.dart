@@ -29,12 +29,37 @@ abstract class $AnimalWithOwnerQuery extends StatefulWidget {
   Widget buildError(BuildContext context, Object error);
   Widget buildData(BuildContext context, AnimalWithOwnerQueryData data);
 
+  /// Chooses what to build. Without an override it builds what this widget
+  /// built before this member existed: [buildError] when [error] is set,
+  /// [buildLoading] when there is no [data], [buildData] otherwise.
+  ///
+  /// [data] is the last data received. It stays set when a later request
+  /// for the same variables fails. [error] is the last failure, a
+  /// `GraphQLError` or a `LinkExceptionResponse`. The next data clears it.
+  ///
+  /// [fromPreviousVariables] is true after `variables` changed, until the
+  /// new variables answer: [data] and [error] were then received for other
+  /// variables. When it is false they belong to the current variables. If
+  /// the new variables fail, the previous data is dropped: [data] is null.
+  Widget buildState(
+    BuildContext context, {
+    required AnimalWithOwnerQueryData? data,
+    required Object? error,
+    required bool fromPreviousVariables,
+  }) {
+    if (error != null) return buildError(context, error);
+    if (data == null) return buildLoading(context);
+    return buildData(context, data);
+  }
+
   @override
   State<$AnimalWithOwnerQuery> createState() => _$AnimalWithOwnerQueryState();
 }
 
 class _$AnimalWithOwnerQueryState extends State<$AnimalWithOwnerQuery>
     with ShalomObservingState<AnimalWithOwnerQueryData, $AnimalWithOwnerQuery> {
+  // The variables that [_data] and [_error] were received for.
+  AnimalWithOwnerQueryVariables? _variables$;
   AnimalWithOwnerQueryData? _data;
   Object? _error;
 
@@ -79,15 +104,19 @@ class _$AnimalWithOwnerQueryState extends State<$AnimalWithOwnerQuery>
           _data = data;
           _error = null;
         case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
+          if (_variables$ != widget.variables) _data = null;
           _error = response;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    data: _data,
+    error: _error,
+    fromPreviousVariables:
+        (_data != null || _error != null) && _variables$ != widget.variables,
+  );
 }

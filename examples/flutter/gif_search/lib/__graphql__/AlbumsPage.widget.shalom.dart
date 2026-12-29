@@ -6,12 +6,13 @@ export 'AlbumsPage.shalom.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:shalom_flutter/shalom_flutter.dart';
+
 import 'AlbumsPage.shalom.dart';
 import 'AlbumGif.shalom.dart';
 import 'AlbumWidget.shalom.dart';
 
 abstract class $AlbumsPage extends StatefulWidget {
-  String operation$Name() => 'AlbumsPage';
+  static String operation$Name() => 'AlbumsPage';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
   final shalom_core.RetryDelay retryDelay;
@@ -27,6 +28,26 @@ abstract class $AlbumsPage extends StatefulWidget {
   Widget buildLoading(BuildContext context);
   Widget buildError(BuildContext context, Object error);
   Widget buildData(BuildContext context, AlbumsPageData data);
+
+  /// Chooses what to build. Without an override it builds what this widget
+  /// built before this member existed: [buildError] when [error] is set,
+  /// [buildLoading] when there is no [data], [buildData] otherwise.
+  ///
+  /// [data] is the last data received. It stays set when a later request
+  /// for the same variables fails. [error] is the last failure, a
+  /// `GraphQLError` or a `LinkExceptionResponse`. The next data clears it.
+  ///
+  /// [fromPreviousVariables] is always false: this widget has no variables.
+  Widget buildState(
+    BuildContext context, {
+    required AlbumsPageData? data,
+    required Object? error,
+    required bool fromPreviousVariables,
+  }) {
+    if (error != null) return buildError(context, error);
+    if (data == null) return buildLoading(context);
+    return buildData(context, data);
+  }
 
   @override
   State<$AlbumsPage> createState() => _$AlbumsPageState();
@@ -79,9 +100,10 @@ class _$AlbumsPageState extends State<$AlbumsPage>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    data: _data,
+    error: _error,
+    fromPreviousVariables: false,
+  );
 }
