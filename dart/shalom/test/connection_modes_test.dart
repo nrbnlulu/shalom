@@ -188,6 +188,33 @@ void main() {
         },
       );
 
+      test('connection calls fail after dispose like other calls', () async {
+        await client.dispose();
+        final disposed = throwsA(isA<ShalomClientDisposedError>());
+        await expectLater(
+          client.fetchNextPage(name: 'Sites', jsonVariables: vars),
+          disposed,
+        );
+        await expectLater(
+          client.insertJsonConnectionEdgeAsync(
+            name: 'Sites',
+            variables: vars,
+            edge: {
+              'node': {'id': '0', 'name': 'new'},
+            },
+          ),
+          disposed,
+        );
+        await expectLater(
+          client.removeConnectionNodeAsync(
+            name: 'Sites',
+            variables: vars,
+            id: '1',
+          ),
+          disposed,
+        );
+      });
+
       if (worker) {
         test('synchronous edits say what to use', () {
           expect(
