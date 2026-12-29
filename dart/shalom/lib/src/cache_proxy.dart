@@ -52,6 +52,32 @@ class CacheProxy {
     required String id,
   }) => _client.removeConnectionNode(name: name, variables: variables, id: id);
 
+  /// [insertJsonConnectionEdge] for code that must also work with a worker
+  /// isolate.
+  Future<bool> insertJsonConnectionEdgeAsync({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) => _client.insertJsonConnectionEdgeAsync(
+    name: name,
+    variables: variables,
+    edge: edge,
+    atEnd: atEnd,
+  );
+
+  /// [removeConnectionNode] for code that must also work with a worker
+  /// isolate.
+  Future<bool> removeConnectionNodeAsync({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) => _client.removeConnectionNodeAsync(
+    name: name,
+    variables: variables,
+    id: id,
+  );
+
   /// Read the current cache for operation [name].
   ///
   /// Returns `null` when the data is absent or incomplete (missing refs).

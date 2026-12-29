@@ -139,14 +139,14 @@ void main() {
       expect(link.requests, hasLength(requests));
 
       // A row removed from the cache leaves the list without a request.
-      expect(
-        SitesListData.removeNodeFrom(
+      final removed = await tester.runAsync(
+        () => SitesListData.removeNodeFrom(
           CacheProxy(client),
           variables: const SitesListVariables(first: 2, filter: Some('a')),
           id: 'a3',
         ),
-        isTrue,
       );
+      expect(removed, isTrue);
       await settle();
       expect(find.text('rows: a1,a2,a4,a5'), findsOneWidget);
       expect(link.requests, hasLength(requests));

@@ -458,6 +458,20 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     return present;
   }
 
+  /// [insertJsonConnectionEdge] for code that must also work with a worker
+  /// isolate.
+  Future<bool> insertJsonConnectionEdgeAsync({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) async => insertJsonConnectionEdge(
+    name: name,
+    variables: variables,
+    edge: edge,
+    atEnd: atEnd,
+  );
+
   /// Remove the edge of the node with [id] from the loaded list of the
   /// `@connection` query [name] identified by [variables]. The entity stays
   /// in the cache and in every other list. Use [delete] to remove it from
@@ -475,6 +489,14 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     return removed;
   }
 
+  /// [removeConnectionNode] for code that must also work with a worker
+  /// isolate.
+  Future<bool> removeConnectionNodeAsync({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) async => removeConnectionNode(name: name, variables: variables, id: id);
+
   /// Request the page after the last loaded one of the `@connection` query
   /// [name] and merge it into its list. Observers of the query then receive
   /// the grown list. [variables] are those of the observed query.
@@ -489,7 +511,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     required String name,
     ShalomJsonValue? variables,
     JsonObject? jsonVariables,
-  }) {
+  }) async {
     _live();
     final connection = _connection(name);
     if (connection == null) {
@@ -497,11 +519,11 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     }
     final vars = _listVars(name, _requestVars(variables, jsonVariables));
     final key = jsonEncode([name, vars]);
-    return _nextPages[key] ??= _fetchNextPage(name, vars, connection)
+    return await (_nextPages[key] ??= _fetchNextPage(name, vars, connection)
         // A block body: returning the removed future would make it wait on itself.
         .whenComplete(() {
           _nextPages.remove(key);
-        });
+        }));
   }
 
   Future<GraphQLResponse<bool>> _fetchNextPage(

@@ -95,8 +95,8 @@ class SitesListData
   /// Inserts [edge] into the loaded list of this query, without a request.
   /// A new edge goes to the start of the list, or to its end with [atEnd].
   /// If its node is already listed, that edge is updated where it is.
-  /// Returns `false` when the list is not loaded.
-  static bool insertEdgeInto(
+  /// Completes with `false` when the list is not loaded.
+  static Future<bool> insertEdgeInto(
     shalom_core.CacheProxy cache, {
 
     required SitesListVariables variables,
@@ -104,7 +104,7 @@ class SitesListData
     required SitesList_sitesConnection_edges edge,
     bool atEnd = false,
   }) {
-    return cache.insertJsonConnectionEdge(
+    return cache.insertJsonConnectionEdgeAsync(
       name: 'SitesList',
 
       variables: variables.toJson(),
@@ -116,15 +116,15 @@ class SitesListData
 
   /// Removes the edge of the node with [id] from the loaded list of this
   /// query. The entity stays in the cache and in every other list.
-  /// Returns `false` when the node is not listed.
-  static bool removeNodeFrom(
+  /// Completes with `false` when the node is not listed.
+  static Future<bool> removeNodeFrom(
     shalom_core.CacheProxy cache, {
 
     required SitesListVariables variables,
 
     required String id,
   }) {
-    return cache.removeConnectionNode(
+    return cache.removeConnectionNodeAsync(
       name: 'SitesList',
 
       variables: variables.toJson(),

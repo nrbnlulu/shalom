@@ -153,7 +153,7 @@ void main() {
 
     final cache = CacheProxy(client);
     expect(
-      SitesData.insertEdgeInto(
+      await SitesData.insertEdgeInto(
         cache,
         variables: observable.variables,
         edge: Sites_sites_edges(
@@ -164,7 +164,11 @@ void main() {
       isTrue,
     );
     expect(
-      SitesData.removeNodeFrom(cache, variables: observable.variables, id: '3'),
+      await SitesData.removeNodeFrom(
+        cache,
+        variables: observable.variables,
+        id: '3',
+      ),
       isTrue,
     );
     await pumpEventQueue();
@@ -178,7 +182,7 @@ void main() {
     expect(read!.sites.edges.first.node.name, 'new');
     // Another filter is another list.
     expect(
-      SitesData.removeNodeFrom(
+      await SitesData.removeNodeFrom(
         cache,
         variables: const SitesVariables(first: 2, filter: Some('b')),
         id: '1',

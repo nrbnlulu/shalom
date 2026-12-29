@@ -414,8 +414,8 @@ void connectionCases() {
     expect(_expectData(await first)['sites']['edges'], hasLength(1));
 
     sites.client.registerOperation(document: 'query Version { version }');
-    expect(
-      () => sites.client.fetchNextPage(name: 'Version'),
+    await expectLater(
+      sites.client.fetchNextPage(name: 'Version'),
       throwsArgumentError,
     );
   });
