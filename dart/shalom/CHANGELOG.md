@@ -1,3 +1,7 @@
+## Unreleased
+
+- Distinguish `ShalomClientDisposedError` from `ShalomWorkerExitedError` for native worker operations, including direct `.first` reads. `dispose(mutationDrainTimeout: ...)` optionally waits for in-flight mutations. Custom overrides of `dispose` must accept the new optional named argument.
+
 ## 0.1.13
 
 - Deliver existing-entity updates to compatible watched lists as sparse patches. Regenerate `@updateable` queries to reuse unchanged typed objects within the same isolate.
