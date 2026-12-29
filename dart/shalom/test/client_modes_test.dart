@@ -288,6 +288,46 @@ void _clientTests({required bool worker}) {
     expect(error.code, 'OFFLINE');
   });
 
+  test('autoRefetch keeps polling after a failed request', () async {
+    final watcher = _Watcher(
+      client.request<_Data>(
+        name: 'GetUser',
+        decoder: _Data.decode,
+        jsonDecoder: _Data.new,
+        retryDelay: const RetryDelay.disabled(),
+        autoRefetch: const Duration(milliseconds: 20),
+      ),
+    );
+    await watcher.named('Ada');
+    link.response = const GraphQLError(
+      errors: [
+        {'message': 'denied'},
+      ],
+    );
+    await _until(() => watcher.events.last is GraphQLError<_Data>);
+    link.response = const LinkExceptionResponse([
+      ShalomTransportException(message: 'offline', code: 'OFFLINE'),
+    ]);
+    await _until(() => watcher.events.last is LinkExceptionResponse<_Data>);
+    // The server answers again with the data it sent before the failures.
+    link.response = null;
+    await _until(() => watcher.events.last is GraphQLData<_Data>);
+    expect(watcher.last!.data.name, 'Ada');
+
+    link.response = const GraphQLError(
+      errors: [
+        {'message': 'denied'},
+      ],
+    );
+    await _until(() => watcher.events.last is GraphQLError<_Data>);
+    await watcher.subscription.cancel();
+    // A request the worker sent before it saw the cancellation may still land.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final sent = link.requests.length;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(link.requests, hasLength(sent));
+  });
+
   test('keeps the message of an error that cannot cross isolates', () async {
     final port = ReceivePort();
     addTearDown(port.close);
