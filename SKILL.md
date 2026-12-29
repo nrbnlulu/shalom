@@ -127,12 +127,60 @@ class AlbumGifSearch extends $AlbumGifSearch {
 
 Generated query/subscription APIs usually include:
 
-- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`.
+- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`, plus an optional `buildState` override — see [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 - `ClassNameData`, nested result classes, and `ClassNameVariables` when variables exist.
 - `ClassNameObservable.observe(client)` for lower-level observation.
 - `ClassNameData.readFrom(cache)` and `ClassNameData.evictFrom(cache, {variables})` for mutation update callbacks.
 - `executionPolicy`, defaulting to `ExecutionPolicyInput.cacheFirst`.
 - `retryDelay` and `autoRefetch` for resilience — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
+
+## Keeping Data When A Request Fails
+
+By default a failed request replaces the data: the widget builds `buildError`, also when it was showing data. After `variables` change it keeps building what it built before until the new variables answer.
+
+Override `buildState` on a `@Query`/`@Subscription` widget to decide yourself. It receives the last data together with the last failure, and says when they belong to the previous variables. Keep the rows and show a refresh-failed notice:
+
+```dart
+@override
+Widget buildState(
+  BuildContext context, {
+  required AlbumsPageData? data,
+  required Object? error,
+  required bool fromPreviousVariables,
+}) {
+  if (data == null) {
+    return super.buildState(context, data: data, error: error, fromPreviousVariables: fromPreviousVariables);
+  }
+  return Column(
+    children: [
+      if (fromPreviousVariables)
+        const LinearProgressIndicator()
+      else if (error != null)
+        const Text('Refresh failed'),
+      Expanded(child: buildData(context, data)),
+    ],
+  );
+}
+```
+
+What `buildState` receives:
+
+| State | `data` | `error` | `fromPreviousVariables` |
+|---|---|---|---|
+| First load | `null` | `null` | `false` |
+| Data received | the data | `null` | `false` |
+| Failed, no data yet | `null` | the failure | `false` |
+| Failed after data, same variables | the last data | the failure | `false` |
+| Data after a failure | the new data | `null` | `false` |
+| Variables changed, loading | held for the old variables | held for the old variables | `true` |
+| Variables changed and failed | `null` | the failure | `false` |
+
+- `error` is a `GraphQLError` or a `LinkExceptionResponse`.
+- When `fromPreviousVariables` is false, `data` and `error` belong to the current variables. Old-variables data is never passed with a failure of the new variables; it is dropped when they fail.
+- Not overriding `buildState` keeps the default behaviour. `super.buildState(...)` runs it.
+- `buildState` only chooses what to build. Whether a failed request is sent again is decided by `retryDelay` and `autoRefetch` — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
+- Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request with the same variables, so `fromPreviousVariables` stays false. It is always false for a widget without variables.
+- `@Fragment` widgets and `XScope` do not have it.
 
 ## Execution Policy
 

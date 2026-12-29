@@ -153,7 +153,7 @@ by other operations or mutations.
 For `@Query` and `@Subscription` widgets, `buildLoading`, `buildError`, and `buildData` are all abstract methods that must be implemented:
 
 - **`buildLoading(BuildContext context)`**: Displayed while the query or subscription is in flight and no cached data is available.
-- **`buildError(BuildContext context, Object error)`**: Displayed when a request fails with an error and no cached fallback exists.
+- **`buildError(BuildContext context, Object error)`**: Displayed when a request fails. It replaces `buildData`, also when data was already shown. To keep the data on screen, see [Keeping data when a request fails](#keeping-data-when-a-request-fails).
 - **`buildData(BuildContext context, T data)`**: Called whenever data is ready or updated from the normalized cache.
 
 For `@Fragment` widgets, `buildLoading` (defaults to `SizedBox.shrink()`) and `buildError` (defaults to `ErrorWidget`) have default implementations, while `buildData` is required. You can override them as needed:
@@ -184,6 +184,61 @@ Widget buildError(BuildContext context, Object error) =>
       Widget buildData(BuildContext context, MyQueryData data) => ...;
     }
     ```
+
+### Keeping data when a request fails
+
+`@Query` and `@Subscription` widgets also have `buildState`, which decides which of the three builders runs. It has a default, so a widget that does not override it behaves as described above. Override it to keep the last data on screen when a refetch fails:
+
+```dart
+@override
+Widget buildState(
+  BuildContext context, {
+  required AlbumsPageData? data,
+  required Object? error,
+  required bool fromPreviousVariables,
+}) {
+  if (data == null) {
+    // Nothing to keep: loading or error, as without the override.
+    return super.buildState(
+      context,
+      data: data,
+      error: error,
+      fromPreviousVariables: fromPreviousVariables,
+    );
+  }
+  return Column(
+    children: [
+      if (fromPreviousVariables)
+        const LinearProgressIndicator()
+      else if (error != null)
+        const Text('Refresh failed'),
+      Expanded(child: buildData(context, data)),
+    ],
+  );
+}
+```
+
+`data` is the last data received and `error` the last failure (a `GraphQLError` or a `LinkExceptionResponse`). `fromPreviousVariables` is true after the widget's `variables` changed, until the new variables answer: `data` and `error` were then received for the old variables.
+
+| State | `data` | `error` | `fromPreviousVariables` | Default builds |
+|---|---|---|---|---|
+| First load | `null` | `null` | `false` | `buildLoading` |
+| Data received | the data | `null` | `false` | `buildData` |
+| Request failed, no data yet | `null` | the failure | `false` | `buildError` |
+| Request failed after data, same variables | the last data | the failure | `false` | `buildError` |
+| Data received after a failure | the new data | `null` | `false` | `buildData` |
+| Variables changed, new ones loading | what was held for the old variables | what was held for the old variables | `true` | `buildError` if an error was held, otherwise `buildData` |
+| Variables changed, nothing held yet | `null` | `null` | `false` | `buildLoading` |
+| Variables changed and the new ones failed | `null` | the failure | `false` | `buildError` |
+
+Two rules follow from the table:
+
+- When `fromPreviousVariables` is false, `data` and `error` belong to the current variables.
+- Data of old variables is never passed together with a failure of the new ones. When the new variables fail, the old data is dropped.
+
+Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request but keeps the variables, so `fromPreviousVariables` stays false. It is always false for a widget without variables.
+
+`@Fragment` widgets do not have `buildState`.
 
 ## 7. (Optional) Configure `shalom.yml`
 
