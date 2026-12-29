@@ -74,8 +74,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   ///   `main`, are not set in the worker;
   /// * [link] is called in the zone the client was created in;
   /// * registration errors arrive as uncaught asynchronous errors;
-  /// * [upsertJsonListItem] and [opaqueCacheStats] throw, so use
-  ///   [upsertJsonListItemAsync] and [getOpaqueCacheStats];
+  /// * [upsertJsonListItem], [insertJsonConnectionEdge],
+  ///   [removeConnectionNode] and [opaqueCacheStats] throw, so use
+  ///   [upsertJsonListItemAsync], [insertJsonConnectionEdgeAsync],
+  ///   [removeConnectionNodeAsync] and [getOpaqueCacheStats];
   /// * every result is copied to this isolate, so items that did not change are
   ///   not `identical` between two results.
   ///

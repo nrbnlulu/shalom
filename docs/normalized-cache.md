@@ -306,7 +306,7 @@ the edits below when you know what changed.
 
 ```dart
 // After a create mutation, inside executeWithCacheUpdate:
-SitesListData.insertEdgeInto(
+await SitesListData.insertEdgeInto(
   cache,
   variables: SitesListVariables(first: 50, filter: filter),
   edge: SitesList_sites_edges(
@@ -314,16 +314,22 @@ SitesListData.insertEdgeInto(
   ),
 );
 // Out of this list only. The entity stays in the cache:
-SitesListData.removeNodeFrom(cache, variables: variables, id: siteId);
+await SitesListData.removeNodeFrom(cache, variables: variables, id: siteId);
 // Out of every list, together with the entity:
 await cache.delete(siteId);
 ```
 
 A new edge goes to the start of the list, or to its end with `atEnd: true`.
 If the node is already listed, its edge is updated where it is. Both calls
-return `false`, writing nothing, when the list is not loaded or the row is not
-in it. `client.insertJsonConnectionEdge` and `client.removeConnectionNode`
-take JSON and are also on `CacheProxy`.
+complete with `false`, writing nothing, when the list is not loaded or the
+row is not in it.
+
+Without generated code, `insertJsonConnectionEdgeAsync` and
+`removeConnectionNodeAsync` take JSON, on the client and on `CacheProxy`.
+The forms without `Async` return the result directly, and throw on a client
+created with `useWorkerIsolate`, like `upsertJsonListItem`. Everything else
+on this page works the same with a
+[worker isolate](installation.md#worker-isolate).
 
 `delete` removes the row's edge from every `@connection` list. In a paginated
 list without the directive it leaves the edge in place with a null `node`. If

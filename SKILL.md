@@ -116,10 +116,11 @@ class SitesList extends $SitesList {
   gone) the list restarts from that page. Polling does not refresh rows on
   later pages.
 - After a create or delete mutation prefer
-  `SitesListData.insertEdgeInto(cache, variables: ..., edge: ...)`,
-  `SitesListData.removeNodeFrom(cache, variables: ..., id: ...)` or
-  `cache.delete(id)` over invalidating: they need no request and keep the
-  loaded pages. The first two return `false` if the list is not loaded.
+  `await SitesListData.insertEdgeInto(cache, variables: ..., edge: ...)`,
+  `await SitesListData.removeNodeFrom(cache, variables: ..., id: ...)` or
+  `await cache.delete(id)` over invalidating: they need no request and keep
+  the loaded pages. The first two complete with `false` if the list is not
+  loaded.
 - Requirements: one `@connection` per query, on a root field; `after` bound to
   a nullable variable; `edges { node { id ... } }` and
   `pageInfo { hasNextPage endCursor }` selected directly; `node` a concrete

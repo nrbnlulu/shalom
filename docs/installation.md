@@ -86,9 +86,10 @@ Check these before turning it on:
 - Statics set up at run time, such as a custom scalar configured in `main`, are
   not set in the worker. Custom scalars declared as constants or top-level
   finals work as usual.
-- `upsertJsonListItem` and `opaqueCacheStats` throw. Use
-  `upsertJsonListItemAsync` and `getOpaqueCacheStats`, which work with and
-  without a worker.
+- `upsertJsonListItem`, `insertJsonConnectionEdge`, `removeConnectionNode`
+  and `opaqueCacheStats` throw. Use `upsertJsonListItemAsync`,
+  `insertJsonConnectionEdgeAsync`, `removeConnectionNodeAsync` and
+  `getOpaqueCacheStats`, which work with and without a worker.
 - The link is called in the zone the client was created in, not in the zone of
   the call that needs it. A link that reads zone values sees the former.
 - Registration errors arrive as uncaught asynchronous errors instead of being
