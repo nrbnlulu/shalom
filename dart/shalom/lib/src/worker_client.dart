@@ -1,5 +1,39 @@
 part of 'runtime_client.dart';
 
+/// A client was disposed before an operation could complete. For mutations
+/// this does not establish whether the server committed the write.
+class ShalomClientDisposedError extends StateError {
+  ShalomClientDisposedError({this.drainTimedOut = false})
+    : super(
+        drainTimedOut ? 'Mutation drain timed out' : 'Client has been disposed',
+      );
+
+  /// True for a mutation still outstanding at the requested drain deadline.
+  final bool drainTimedOut;
+}
+
+/// A worker failed to start or exited without acknowledging shutdown.
+class ShalomWorkerExitedError extends StateError {
+  ShalomWorkerExitedError(String? reason)
+    : super(reason ?? 'Shalom worker isolate exited');
+}
+
+// Only direct .first consumers need an error on disposal. Sending an error to
+// every listener would turn normal subscription teardown into a zone error.
+class _WorkerStream<T> extends StreamView<T> {
+  _WorkerStream(super.stream, this._disposed);
+  final bool Function() _disposed;
+
+  @override
+  Future<T> get first => firstWhere(
+    (_) => true,
+    orElse: () {
+      if (_disposed()) throw ShalomClientDisposedError();
+      throw StateError('No element');
+    },
+  );
+}
+
 typedef _Open = Stream<GraphQLResponse<Object?>> Function(
   ShalomRuntimeClient client,
 );
@@ -121,31 +155,41 @@ class _Stopped {
 /// The UI side of the worker isolate.
 class _WorkerHost {
   _WorkerHost(_Boot boot, this._link) {
-    _start =
-        startWorker(
-          _runWorker,
-          onMessage: _receive,
-          onError: Zone.current.handleUncaughtError,
-          onExit: _exited,
-        ).then((worker) {
-          final send = _send = worker.$1;
-          send(boot);
-          _queued.forEach(_deliver);
-          _queued.clear();
-          return worker;
-        });
-    unawaited(_start.then<void>((_) {}, onError: (Object e) => _exited('$e')));
+    unawaited(
+      startWorker(
+            _runWorker,
+            onMessage: _receive,
+            onError: Zone.current.handleUncaughtError,
+            onExit: _exited,
+          )
+          .then<void>((worker) {
+            if (_stopped.isCompleted) {
+              worker.$2();
+              return;
+            }
+            _closeChannel = worker.$2;
+            final send = _send = worker.$1;
+            send(boot);
+            _queued.forEach(_deliver);
+            _queued.clear();
+          })
+          .catchError((Object e) => _exited('$e')),
+    );
   }
 
   final GraphQLLink _link;
-  late final Future<(ChannelSend, void Function())> _start;
+  void Function()? _closeChannel;
   final _watches = <int, StreamController<Object?>>{};
   final _calls = <int, Completer<Object?>>{};
   final _links = <int, StreamSubscription<_LinkResponse>>{};
   final _stopped = Completer<void>();
+  final _mutations = <int>{};
+  Completer<void>? _drained;
+  Future<void>? _closing;
+  bool _shuttingDown = false;
   int _next = 1;
-  bool _closed = false;
-  Object? _failure;
+  bool get _closed => _closing != null;
+  ShalomWorkerExitedError? _failure;
   late final _abandoned = Finalizer<int>((id) => _post(_Unwatch(id: id)));
 
   ChannelSend? _send;
@@ -156,6 +200,7 @@ class _WorkerHost {
 
   /// Messages keep their order, including those posted before the worker is up.
   void _post(Object message) {
+    if (_stopped.isCompleted) return;
     if (ready) {
       _deliver(message);
     } else {
@@ -178,7 +223,7 @@ class _WorkerHost {
         controller?.addError(error, stack);
         unawaited(controller?.close());
       case _Call(:final id):
-        _calls.remove(id)?.completeError(error, stack);
+        _takeCall(id)?.completeError(error, stack);
       case _LinkEvent(:final id, :final response):
         // A link's own error object may not be sendable; its text always is.
         if (response case LinkExceptionResponse(:final errors)) {
@@ -213,7 +258,7 @@ class _WorkerHost {
     controller.onListen = () {
       _abandoned.detach(controller);
       if (_closed || _failure != null) {
-        controller.addError(_failure ?? StateError('Client has been disposed'));
+        controller.addError(_failure ?? ShalomClientDisposedError());
         unawaited(controller.close());
         return;
       }
@@ -223,13 +268,22 @@ class _WorkerHost {
     controller.onCancel = () {
       if (_watches.remove(id) != null) _post(_Unwatch(id: id));
     };
-    return controller.stream;
+    return _WorkerStream(controller.stream, () => _closed);
   }
 
-  Future<R> call<R>(Future<R> Function(ShalomRuntimeClient) run) async {
-    if (_closed) throw StateError('Client has been disposed');
+  Completer<Object?>? _takeCall(int id) {
+    if (_mutations.remove(id) && _mutations.isEmpty) _drained?.complete();
+    return _calls.remove(id);
+  }
+
+  Future<R> call<R>(
+    Future<R> Function(ShalomRuntimeClient) run, {
+    bool mutation = false,
+  }) async {
     if (_failure case final failure?) throw failure;
+    if (_closed) throw ShalomClientDisposedError();
     final id = _next++;
+    if (mutation) _mutations.add(id);
     final completer = _calls[id] = Completer<Object?>();
     _post(_Call(id: id, run: run));
     return await completer.future as R;
@@ -244,7 +298,7 @@ class _WorkerHost {
       case _WatchDone(:final id):
         unawaited(_watches.remove(id)?.close());
       case _Reply(:final id, :final value, :final error, :final stack):
-        final completer = _calls.remove(id);
+        final completer = _takeCall(id);
         if (error == null) {
           completer?.complete(value);
         } else {
@@ -254,6 +308,9 @@ class _WorkerHost {
           );
         }
       case _LinkRequest(:final id, :final request, :final headers):
+        // A queued mutation can reach the link after its deadline. Never
+        // start transport work once the drain has ended.
+        if (_shuttingDown || _stopped.isCompleted) return;
         try {
           _links[id] = _link
               .request(request: request, headers: headers)
@@ -271,7 +328,7 @@ class _WorkerHost {
           _post(_LinkDone(id: id));
         }
       case _LinkCancel(:final id):
-        unawaited(_links.remove(id)?.cancel());
+        _cancelLink(id);
       case _Stopped():
         if (!_stopped.isCompleted) _stopped.complete();
     }
@@ -296,53 +353,65 @@ class _WorkerHost {
   }
 
   void _exited(String? error) {
-    if (!_stopped.isCompleted) _stopped.complete();
-    final failure = StateError(error ?? 'Shalom worker isolate exited');
-    if (!_closed) _failure = failure;
+    if (_stopped.isCompleted) return;
+    _stopped.complete();
+    _failure = ShalomWorkerExitedError(error);
+    _finish(_failure!);
+  }
+
+  void _finish(StateError failure) {
+    _closeChannel?.call();
+    _closeChannel = null;
+    _queued.clear();
     for (final completer in _calls.values) {
       completer.completeError(failure);
     }
     _calls.clear();
+    _mutations.clear();
+    if (_drained case final drain? when !drain.isCompleted) drain.complete();
     for (final controller in _watches.values.toList()) {
-      if (!_closed) controller.addError(failure);
+      if (_failure != null) controller.addError(failure);
       unawaited(controller.close());
     }
     _watches.clear();
-    _cancelLinks();
-  }
-
-  void _cancelLinks() {
-    for (final subscription in _links.values) {
-      unawaited(subscription.cancel());
+    // Transport cleanup can fail or never settle. It must not hold the host
+    // open or cause an uncaught error after the operation has ended.
+    for (final id in _links.keys.toList()) {
+      _cancelLink(id);
     }
-    _links.clear();
   }
 
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
+  void _cancelLink(int id) {
+    final link = _links.remove(id);
+    if (link != null) Future<void>.sync(link.cancel).ignore();
+  }
+
+  Future<void> close(Duration timeout) => _closing ??= _shutdown(timeout);
+
+  Future<void> _shutdown(Duration timeout) async {
+    if (_mutations.isNotEmpty && timeout > Duration.zero) {
+      _drained = Completer<void>();
+      await _drained!.future.timeout(
+        timeout,
+        onTimeout: () {
+          for (final id in _mutations.toList()) {
+            _takeCall(id)
+                ?.completeError(ShalomClientDisposedError(drainTimedOut: true));
+          }
+        },
+      );
+    }
+    _shuttingDown = true;
     _post(const _Shutdown());
-    // Results the worker sent before stopping are still delivered.
-    await _stopped.future;
-    for (final controller in _watches.values.toList()) {
-      unawaited(controller.close());
-    }
-    _watches.clear();
-    // Replies sent before the worker stopped have arrived by now.
-    for (final completer in _calls.values) {
-      completer.completeError(StateError('Client has been disposed'));
-    }
-    _calls.clear();
-    for (final subscription in _links.values.toList()) {
-      await subscription.cancel();
-    }
-    _links.clear();
-    try {
-      final (_, close) = await _start;
-      close();
-    } catch (_) {
-      // The worker never started; its watchers already received the error.
-    }
+    // Keep replies already in flight, but bound teardown even if a decoder
+    // blocks the worker. A late startup must also release its ports.
+    await _stopped.future.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {
+        _stopped.complete();
+      },
+    );
+    if (_failure == null) _finish(ShalomClientDisposedError());
   }
 }
 
@@ -480,8 +549,8 @@ Future<void> _runWorker(ChannelSend send, Stream<Object?> inbox) async {
     await subscription.cancel();
   }
   await client.dispose();
-  send(const _Stopped());
   RustLib.dispose();
+  send(const _Stopped());
 }
 
 /// What a typed write reads from its model, taken on the caller's isolate.
@@ -776,17 +845,20 @@ class _WorkerClient extends ShalomRuntimeClient {
   @override
   void reloadSchema({required String schemaSdl}) => _send(_reload(schemaSdl));
 
-  /// A call with no future to report to; its error is uncaught, unless the
-  /// client was disposed before it could be answered.
+  /// Report registration errors, without duplicating a worker exit as an
+  /// uncaught error for every outstanding registration.
   void _send(_Run run) {
     _live();
+    if (_host._failure case final failure?) throw failure;
     unawaited(
       _host
           .call(run)
           .then<void>(
             (_) {},
             onError: (Object error, StackTrace stack) {
-              if (!_disposed) Zone.current.handleUncaughtError(error, stack);
+              if (!_disposed && error is! ShalomWorkerExitedError) {
+                Zone.current.handleUncaughtError(error, stack);
+              }
             },
           ),
     );
@@ -865,6 +937,7 @@ class _WorkerClient extends ShalomRuntimeClient {
       _ownedOrNull(jsonVariables),
       retryDelay,
     ),
+    mutation: true,
   );
 
   @override
@@ -1020,9 +1093,8 @@ class _WorkerClient extends ShalomRuntimeClient {
       _host.call(_observerList(null));
 
   @override
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose({Duration mutationDrainTimeout = Duration.zero}) {
     _disposed = true;
-    await _host.close();
+    return _host.close(mutationDrainTimeout);
   }
 }

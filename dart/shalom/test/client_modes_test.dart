@@ -62,6 +62,8 @@ class _Link extends GraphQLLink {
   Object? failure;
   GraphQLResponse<GraphQLLinkPayload>? response;
   bool silent = false;
+  final pending = <StreamController<GraphQLResponse<GraphQLLinkPayload>>>[];
+  Future<void> Function()? cleanup;
   int cancelled = 0;
 
   @override
@@ -71,9 +73,14 @@ class _Link extends GraphQLLink {
   }) {
     requests.add(request.opName);
     if (silent) {
-      return StreamController<GraphQLResponse<GraphQLLinkPayload>>(
-        onCancel: () => cancelled++,
-      ).stream;
+      final controller = StreamController<GraphQLResponse<GraphQLLinkPayload>>(
+        onCancel: () {
+          cancelled++;
+          return cleanup?.call();
+        },
+      );
+      pending.add(controller);
+      return controller.stream;
     }
     if (failure case final failure?) return Stream.error(failure);
     if (response case final response?) return Stream.value(response);
@@ -522,6 +529,131 @@ void _clientTests({required bool worker}) {
 }
 
 void _workerTests() {
+  Future<GraphQLResponse<_Data>> rename(
+    ShalomRuntimeClient client, {
+    _Data Function(JsonObject) decode = _Data.new,
+  }) => client.mutate<_Data>(
+    name: 'Rename',
+    variables: shalomJsonValue({'name': 'Lin'}),
+    decoder: _Data.decode,
+    jsonDecoder: decode,
+  );
+
+  final reply = GraphQLData(
+    data: RawGraphQLLinkPayload(
+      json: '{"data":{"rename":{"id":"1","name":"Lin"}}}',
+    ),
+  );
+  final disposed = throwsA(isA<ShalomClientDisposedError>());
+  final exited = throwsA(isA<ShalomWorkerExitedError>());
+
+  test(
+    'dispose interrupts first but ends ordinary listeners quietly',
+    () async {
+      final (client, link) = _create(worker: true);
+      link.silent = true;
+      final first = expectLater(_watchUser(client).first, disposed);
+      final uncached = expectLater(
+        client
+            .requestUncached<_Data>(name: 'GetUser', decoder: _Data.new)
+            .first,
+        disposed,
+      );
+      final done = Completer<void>();
+      _watchUser(client)
+          .listen((_) => fail('unexpected value'), onDone: done.complete);
+      await _until(() => link.requests.length >= 2);
+      await client.dispose();
+      await Future.wait([first, uncached, done.future]);
+      await expectLater(_watchUser(client).first, disposed);
+      await expectLater(client.getCacheKeys(), disposed);
+      expect(link.cancelled, link.requests.length);
+    },
+  );
+
+  test('immediate disposal interrupts a pending mutation', () async {
+    final (client, link) = _create(worker: true);
+    link.silent = true;
+    final result = expectLater(rename(client), disposed);
+    await _until(() => link.pending.isNotEmpty);
+    await client.dispose();
+    await result;
+    expect(link.cancelled, 1);
+  });
+
+  test(
+    'drain accepts queued mutations once and preserves decoder errors',
+    () async {
+      final (client, link) = _create(worker: true);
+      link.silent = true;
+      final result = rename(client);
+      final failed = expectLater(
+        rename(client, decode: _Data.failToDecode),
+        throwsFormatException,
+      );
+      final closing = client.dispose(
+        mutationDrainTimeout: const Duration(seconds: 5),
+      );
+      expect(client.dispose(), same(closing));
+      await expectLater(rename(client), disposed);
+      await _until(() => link.pending.length == 2);
+      link.pending.last.add(reply);
+      await failed;
+      link.pending.first.add(reply);
+      expect(((await result) as GraphQLData<_Data>).data.name, 'Lin');
+      await closing;
+      expect(link.requests, ['Rename', 'Rename']);
+      expect(link.cancelled, 2);
+    },
+  );
+
+  test(
+    'drain timeout settles writes even with stuck transport cleanup',
+    () async {
+      final (client, link) = _create(worker: true);
+      link.silent = true;
+      link.cleanup = () => Completer<void>().future;
+      final result = expectLater(
+        rename(client),
+        throwsA(
+          isA<ShalomClientDisposedError>().having(
+            (e) => e.drainTimedOut,
+            'drainTimedOut',
+            true,
+          ),
+        ),
+      );
+      await _until(() => link.pending.isNotEmpty);
+      await client
+          .dispose(mutationDrainTimeout: const Duration(milliseconds: 30))
+          .timeout(const Duration(seconds: 3));
+      await result;
+      link.pending.single.add(reply);
+      expect(link.requests, ['Rename']);
+      expect(link.cancelled, 1);
+    },
+  );
+
+  test(
+    'unexpected exit during drain fails calls and watches distinctly',
+    () async {
+      final (client, link) = _create(worker: true);
+      link.silent = true;
+      final first = expectLater(_watchUser(client).first, exited);
+      await _until(() => link.pending.isNotEmpty);
+      final result = expectLater(rename(client, decode: _exitWorker), exited);
+      await _until(() => link.pending.length == 2);
+      final closing = client.dispose(
+        mutationDrainTimeout: const Duration(minutes: 1),
+      );
+      link.pending.last.add(reply);
+      await Future.wait([first, result, closing])
+          .timeout(const Duration(seconds: 5));
+      await expectLater(client.getCacheKeys(), exited);
+      expect(link.cancelled, 2);
+    },
+  );
+
   test('synchronous calls that cannot be answered say what to use', () {
     final (client, _) = _create(worker: true);
     expect(
@@ -652,6 +784,8 @@ void _workerTests() {
     );
     final watcher = _Watcher(_watchUser(client));
     await _until(() => watcher.done);
-    expect(watcher.events.single, isA<StateError>());
+    expect(watcher.events.single, isA<ShalomWorkerExitedError>());
   });
 }
+
+_Data _exitWorker(JsonObject _) => Isolate.exit();

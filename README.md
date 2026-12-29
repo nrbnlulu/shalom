@@ -31,6 +31,44 @@ dart pub add shalom_annotations
 
 For Flutter web and Dart browser apps, see the [web setup guide](https://nrbnlulu.github.io/shalom/installation/#web-setup).
 
+### Replacing a native worker client
+
+With `useWorkerIsolate: true`, await `.first` directly on `request` or
+`requestUncached` for a one-shot read. Handle disposal only when you expect
+the client to be replaced:
+
+```dart
+try {
+  final response = await client.request(name: 'GetUser', decoder: decodeUser).first;
+  consume(response);
+} on ShalomClientDisposedError {
+  if (identical(client, currentClient)) rethrow;
+  // The old session ended. Discard its pending read.
+}
+```
+
+An unexpected worker exit fails pending operations with
+`ShalomWorkerExitedError`. Both lifecycle errors extend `StateError`; catch
+the specific types so unrelated failures remain visible. Ordinary active
+listeners receive `done` on disposal. Stream transformations such as `map`
+have their own `.first` behavior, so transform the result after awaiting it.
+
+`dispose()` defaults to immediate shutdown. To let previously submitted
+`mutate` calls finish, keep the old link and its credentials available until:
+
+```dart
+await oldClient.dispose(mutationDrainTimeout: const Duration(seconds: 2));
+```
+
+New work is rejected immediately. Concurrent disposals share the first
+deadline. Attach error handlers to mutation futures when starting them:
+each receives its own response or error. At the deadline, outstanding writes
+fail with `ShalomClientDisposedError` with `drainTimedOut == true`. Worker
+teardown can take up to two additional seconds. Transport cancellation is
+best effort. Shutdown never resubmits a write; a lost reply can still mean
+the server committed it. Reconcile with server state before retrying.
+The drain option has no effect on non-worker clients, including web.
+
 ### Benchmarks
 
 Rust cache benchmarks run on [CodSpeed](https://app.codspeed.io/) for pushes to
