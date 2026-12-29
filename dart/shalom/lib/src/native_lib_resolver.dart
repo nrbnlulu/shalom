@@ -15,20 +15,11 @@ String? resolveNativeLibPath() {
   final nativeAssetsFile = File('.dart_tool/native_assets.yaml');
   if (nativeAssetsFile.existsSync()) {
     try {
-      final content = nativeAssetsFile.readAsStringSync();
-      final doc = jsonDecode(content) as Map<String, dynamic>;
-      final nativeAssets = doc['native-assets'] as Map<String, dynamic>?;
-      if (nativeAssets != null) {
-        for (final osEntry in nativeAssets.values) {
-          if (osEntry is Map<String, dynamic>) {
-            final asset = osEntry['package:shalom/shalom_ffi'];
-            if (asset is List && asset.length > 1) {
-              final libPath = asset[1] as String;
-              if (File(libPath).existsSync()) return libPath;
-            }
-          }
-        }
-      }
+      final libPath = nativeAssetsLibraryPath(
+        nativeAssetsFile.readAsStringSync(),
+        exists: (path) => File(path).existsSync(),
+      );
+      if (libPath != null) return libPath;
     } catch (_) {}
   }
 
@@ -54,5 +45,30 @@ String? resolveNativeLibPath() {
     if (File(candidate).existsSync()) return candidate;
   }
 
+  return null;
+}
+
+/// The `shalom_ffi` library named by the text of a `native_assets.yaml`, if
+/// [exists] accepts its path.
+///
+/// Dart writes the mapping as JSON below `#` comment lines. Newer SDKs keep
+/// the library in a temporary directory that only this file names.
+String? nativeAssetsLibraryPath(
+  String content, {
+  required bool Function(String path) exists,
+}) {
+  final json = LineSplitter.split(content)
+      .where((line) => !line.trimLeft().startsWith('#'))
+      .join('\n');
+  final doc = jsonDecode(json) as Map<String, dynamic>;
+  final nativeAssets = doc['native-assets'] as Map<String, dynamic>?;
+  for (final osEntry in nativeAssets?.values ?? const <dynamic>[]) {
+    if (osEntry is! Map<String, dynamic>) continue;
+    final asset = osEntry['package:shalom/shalom_ffi'];
+    if (asset is List && asset.length > 1) {
+      final libPath = asset[1] as String;
+      if (exists(libPath)) return libPath;
+    }
+  }
   return null;
 }
