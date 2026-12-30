@@ -264,7 +264,8 @@ Without the widget, call
 with `GraphQLData(true)` once the page is merged, `GraphQLData(false)` when
 there was nothing to request (the list is not loaded, or has no next page),
 and with the `GraphQLError` or `LinkExceptionResponse` otherwise. Concurrent
-calls for the same list share one request.
+calls share one request when their variables differ at most in the page size
+and in order.
 
 ### When a refresh fails
 

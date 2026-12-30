@@ -508,9 +508,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   /// Completes with `true` once the response is written, and with `false`,
   /// sending nothing, when the list is not loaded or has no next page. A
   /// failed request completes with [GraphQLError] or [LinkExceptionResponse]
-  /// and leaves the loaded list as it is. Concurrent calls for the same list
-  /// share one request. A page that arrives after the list was replaced
-  /// (its cursor is no longer the end of the list) is dropped.
+  /// and leaves the loaded list as it is. Concurrent calls whose variables
+  /// differ at most in the page size and in order share one request. A page
+  /// that arrives after the list was replaced (its cursor is no longer the
+  /// end of the list) is dropped.
   Future<GraphQLResponse<bool>> fetchNextPage({
     required String name,
     ShalomJsonValue? variables,
