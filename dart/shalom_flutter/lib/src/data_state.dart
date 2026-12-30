@@ -104,8 +104,9 @@ typedef ShalomStateWidgetBuilder<TData> = Widget Function(
 ///   @override
 ///   Widget buildState(BuildContext context, ShalomDataState<TData> state) =>
 ///       switch (state) {
-///         ShalomFailedWithData(:final data) =>
-///           Banner(child: buildData(context, data)),
+///         ShalomFailedWithData(:final data) => Column(
+///           children: [const Text('Refresh failed'), buildData(context, data)],
+///         ),
 ///         _ => super.buildState(context, state),
 ///       };
 /// }
@@ -115,13 +116,20 @@ typedef ShalomStateWidgetBuilder<TData> = Widget Function(
 ///   Widget buildState(BuildContext context, ShalomDataState<Object?> state) {
 ///     final widget = this as ShalomDataBuilders<Object?>;
 ///     return switch (state) {
-///       ShalomFailedWithData(:final data) =>
-///         Banner(child: widget.buildData(context, data)),
+///       ShalomFailedWithData(:final data) => Column(
+///         children: [
+///           const Text('Refresh failed'),
+///           widget.buildData(context, data),
+///         ],
+///       ),
 ///       _ => widget.buildDefaultState(context, state),
 ///     };
 ///   }
 /// }
 /// ```
+///
+/// A widget can use one of the two forms, not both: the typed override is
+/// not a valid override of the untyped one.
 mixin ShalomDataBuilders<TData> {
   Widget buildLoading(BuildContext context);
   Widget buildError(BuildContext context, Object error);
