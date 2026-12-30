@@ -62,6 +62,9 @@ class _$SitesListState extends State<$SitesList>
   void _loadNextPage$() {
     final client = _client$;
     if (client == null || _loadingNextPage$ || !mounted) return;
+    // While new variables load, the rows on screen belong to the previous
+    // ones and the request would be made for the new ones.
+    if (_variables$ != widget.variables) return;
     final request = ++_nextPageRequest$;
     setState(() {
       _loadingNextPage$ = true;
@@ -143,7 +146,9 @@ class _$SitesListState extends State<$SitesList>
       fromPrevious: _variables$ != widget.variables,
     ),
     shalom_core.ConnectionPaging(
-      hasNextPage: _data?.sitesConnection.pageInfo.hasNextPage == true,
+      hasNextPage:
+          _variables$ == widget.variables &&
+          _data?.sitesConnection.pageInfo.hasNextPage == true,
       isLoadingNextPage: _loadingNextPage$,
       nextPageError: _nextPageError$,
       loadNextPage: _loadNextPage$,

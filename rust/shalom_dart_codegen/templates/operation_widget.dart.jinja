@@ -65,7 +65,10 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
 
     void _loadNextPage$() {
         final client = _client$;
-        if (client == null || _loadingNextPage$ || !mounted) return;
+        if (client == null || _loadingNextPage$ || !mounted) return;{% if op_variables_exist %}
+        // While new variables load, the rows on screen belong to the previous
+        // ones and the request would be made for the new ones.
+        if (_variables$ != widget.variables) return;{% endif %}
         final request = ++_nextPageRequest$;
         setState(() {
             _loadingNextPage$ = true;
@@ -142,7 +145,7 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
         context,
         ShalomDataState.held(data: _data, failure: _error{% if op_variables_exist %}, fromPrevious: _variables$ != widget.variables{% endif %}),{% if connection %}
         shalom_core.ConnectionPaging(
-            hasNextPage: _data?.{{ connection.field }}{{ "?" if connection.nullable }}.pageInfo{{ "?" if connection.page_info_nullable }}.hasNextPage == true,
+            hasNextPage: {% if op_variables_exist %}_variables$ == widget.variables && {% endif %}_data?.{{ connection.field }}{{ "?" if connection.nullable }}.pageInfo{{ "?" if connection.page_info_nullable }}.hasNextPage == true,
             isLoadingNextPage: _loadingNextPage$,
             nextPageError: _nextPageError$,
             loadNextPage: _loadNextPage$,
