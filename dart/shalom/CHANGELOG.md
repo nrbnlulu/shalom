@@ -1,5 +1,10 @@
-## Unreleased
+## 0.1.14
 
+- Add the client-only `@connection` directive: the pages of a Relay connection are merged into one cached edge list, with `fetchNextPage`, `insertEdgeInto` and `removeNodeFrom`. A refetch of a connection query requests the first page only.
+- Add `GraphQLFailure`, a sealed supertype of `GraphQLError` and `LinkExceptionResponse`.
+- Keep polling a query observed with `autoRefetch` after a failed request. Before, a GraphQL error, a normalization error or a link error without a retry ended the polling.
+- Generated widgets have a `buildState` hook over `ShalomDataState`. Regenerate with the generator at this release; the generated code requires `shalom_flutter` 0.1.1.
+- Update the native runtime to `shalom_runtime` 0.1.12 and `shalom_core` 0.1.8. Rebuild and deploy the matching WebAssembly module for web apps.
 - Distinguish `ShalomClientDisposedError` from `ShalomWorkerExitedError` for native worker operations, including direct `.first` reads. `dispose(mutationDrainTimeout: ...)` optionally waits for in-flight mutations. Custom overrides of `dispose` must accept the new optional named argument.
 
 ## 0.1.13

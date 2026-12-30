@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "shalom_core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "apollo-compiler",
@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "shalom_runtime"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-stream",
