@@ -201,6 +201,7 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
         type NodeConnection { pageInfo: PageInfo! edges: [NodeEdge!]! }
         type NodeEdge { node: Node! }
         type EntityConnection { id: ID! pageInfo: PageInfo! edges: [SiteEdge!]! }
+        directive @locale(code: String) on QUERY
         "#,
     )
     .unwrap();
@@ -248,6 +249,12 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
     rejected(
         format!(
             "query Q($after: String) {{ sites(first: 2, after: $after) @connection {body} other: sites(first: 2, after: $after) {body} }}"
+        ),
+        "cannot be used anywhere else in the operation",
+    );
+    rejected(
+        format!(
+            "query Q($after: String) @locale(code: $after) {{ sites(first: 2, after: $after) @connection {body} }}"
         ),
         "cannot be used anywhere else in the operation",
     );
@@ -772,6 +779,121 @@ fn garbage_collection_keeps_a_watched_connection_and_its_nodes() {
 
     collect_garbage(&mut f.cache, &HashSet::new());
     assert!(f.cache.get("Site:1").is_none());
+}
+
+#[test]
+fn a_connection_directive_declared_over_two_lines_is_the_schemas_own() {
+    for declaration in [
+        "directive\n@connection(key: String!) on FIELD",
+        "directive  @connection(key: String!) on FIELD",
+    ] {
+        let registry = CacheRegistry::from_schema(&format!("{SCHEMA}\n{declaration}")).unwrap();
+        let op = registry
+            .register_operation(r#"query Q { version @connection(key: "v") }"#)
+            .unwrap();
+        assert!(op.connection.is_none(), "{declaration}");
+    }
+    // A comment or a longer name is not a declaration of `@connection`.
+    for other in [
+        "# directive @connection on FIELD",
+        "directive @connectionOther on FIELD",
+    ] {
+        let registry = CacheRegistry::from_schema(&format!("{SCHEMA}\n{other}")).unwrap();
+        let op = registry.register_operation(SITES).unwrap();
+        assert!(op.connection.is_some(), "{other}");
+    }
+}
+
+#[test]
+fn inserting_a_listed_node_keeps_the_edge_fields_it_does_not_select() {
+    let mut f = fixture();
+    f.registry
+        .register_operation(
+            r#"query Bare($filter: String, $first: Int!, $after: String) {
+                sites(filter: $filter, first: $first, after: $after) @connection {
+                    pageInfo { hasNextPage endCursor } edges { node { id } }
+                }
+            }"#,
+        )
+        .unwrap();
+    f.two_pages();
+    f.registry
+        .insert_connection_edge(
+            &mut f.cache,
+            "Bare",
+            Some(&vars("a", None)),
+            &json!({"node": {"id": "3"}}),
+            false,
+            &f.plans,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4"]);
+    assert_eq!(f.read("a").data["sites"]["edges"][2], edge("3"));
+}
+
+#[test]
+fn a_next_page_updates_the_edge_fields_of_a_listed_node() {
+    let mut f = fixture();
+    f.two_pages();
+    let before = f.read("a");
+    let mut next = page(&["4", "5"], false, 6);
+    next["sites"]["edges"][0]["cursor"] = json!("c4-moved");
+    let changed = f.write(&vars("a", Some("c4")), &next);
+    assert!(!changed.is_disjoint(&before.used_refs));
+    // Updated where it is, and not listed twice.
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4", "5"]);
+    assert_eq!(f.read("a").data["sites"]["edges"][3]["cursor"], "c4-moved");
+}
+
+/// The page size is not part of a list's identity, so evicting with another
+/// one must also request the list again.
+#[tokio::test]
+async fn evicting_with_another_page_size_requests_the_observed_list_again() {
+    use shalom_runtime::sansio_protocols::GraphQLResponse;
+    use shalom_runtime::sansio_protocols::host::HostLink;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio_stream::StreamExt;
+
+    let link = Arc::new(HostLink::new());
+    let mut outgoing = link.take_request_stream().expect("request stream");
+    let runtime = ShalomRuntime::init(SCHEMA, vec![], Default::default()).unwrap();
+    let op = runtime.register_operation(SITES).unwrap();
+    let id = runtime.execute_operation(
+        op,
+        Some(vars("a", None)),
+        shalom_runtime::ExecutionPolicy::NetworkFirst,
+        link.clone(),
+        None,
+        None,
+    );
+    let mut responses = runtime.subscription_stream(&id).unwrap();
+    let first = outgoing.next().await.expect("first request");
+    let Value::Object(data) = page(&["1", "2"], true, 4) else {
+        unreachable!()
+    };
+    link.send_response(
+        first.id,
+        GraphQLResponse::Data {
+            data,
+            errors: None,
+            extensions: None,
+        },
+    )
+    .unwrap();
+    link.complete(first.id);
+    responses.next().await.unwrap().unwrap();
+
+    let mut other_size = vars("a", None);
+    other_size.insert("first".into(), json!(50));
+    assert!(runtime.evict_operation("Sites", Some(&other_size)).unwrap());
+    let again = tokio::time::timeout(Duration::from_secs(2), outgoing.next())
+        .await
+        .expect("the observed list was not requested again")
+        .expect("request stream closed");
+    // The observer's own request, with its own page size.
+    assert_eq!(again.request.variables.get("first"), Some(&json!(2)));
 }
 
 #[tokio::test]

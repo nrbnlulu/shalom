@@ -40,6 +40,15 @@ pub(crate) fn page_info<S>(connection: &CacheValue<S>) -> Option<&CacheValue<S>>
     }
 }
 
+/// Where each listed node is.
+fn positions<S>(edges: &[CacheValue<S>]) -> HashMap<&str, usize> {
+    edges
+        .iter()
+        .enumerate()
+        .filter_map(|(index, edge)| Some((edge_node(edge)?, index)))
+        .collect()
+}
+
 fn take_edges<S>(connection: &mut CacheRecord<S>) -> Option<Vec<CacheValue<S>>> {
     match connection.remove(EDGES)? {
         CacheValue::List(edges) => Some(edges),
@@ -76,6 +85,18 @@ fn overlay<S>(stored: &mut CacheRecord<S>, page: CacheRecord<S>, keep: &[&str]) 
             }
             (_, value) => {
                 stored.insert(field, value);
+            }
+        }
+    }
+}
+
+/// Like any embedded object, an edge written over a stored one keeps the
+/// fields that the writing operation does not select.
+pub(crate) fn keep_unselected<S: Clone>(edge: &mut CacheValue<S>, stored: &CacheValue<S>) {
+    if let (CacheValue::Object(edge), CacheValue::Object(stored)) = (edge, stored) {
+        for (field, value) in stored {
+            if !edge.contains_key(field) {
+                edge.insert(field.clone(), value.clone());
             }
         }
     }
@@ -129,13 +150,22 @@ pub(crate) fn merge_page<S: ShalomCacheValue>(
 
     if appending {
         let loaded = stored_edges.len();
-        let known: HashSet<&str> = stored_edges.iter().filter_map(edge_node).collect();
-        let fresh: Vec<_> = page_edges
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|edge| edge_node(edge).is_none_or(|node| !known.contains(node)))
-            .collect();
-        drop(known);
+        let positions = positions(&stored_edges);
+        let mut fresh = Vec::new();
+        let mut listed = Vec::new();
+        for edge in page_edges.unwrap_or_default() {
+            match edge_node(&edge).and_then(|node| positions.get(node)) {
+                Some(&position) => listed.push((position, edge)),
+                None => fresh.push(edge),
+            }
+        }
+        drop(positions);
+        // A listed row is updated where it is.
+        for (position, mut edge) in listed {
+            keep_unselected(&mut edge, &stored_edges[position]);
+            changed |= stored_edges[position] != edge;
+            stored_edges[position] = edge;
+        }
         stored_edges.extend(fresh);
         overlay(&mut stored, page, &["startCursor", "hasPreviousPage"]);
         changed |= stored_edges.len() != loaded || stored != before;
@@ -154,26 +184,12 @@ pub(crate) fn merge_page<S: ShalomCacheValue>(
         };
     };
     let anchor = {
-        let positions: HashMap<&str, usize> = stored_edges
-            .iter()
-            .enumerate()
-            .filter_map(|(index, edge)| Some((edge_node(edge)?, index)))
-            .collect();
+        let positions = positions(&stored_edges);
         for edge in edges.iter_mut() {
             let Some(position) = edge_node(edge).and_then(|node| positions.get(node)) else {
                 continue;
             };
-            // Like any embedded object, an edge keeps the fields that this
-            // operation does not select.
-            if let (CacheValue::Object(edge), CacheValue::Object(kept)) =
-                (edge, &stored_edges[*position])
-            {
-                for (field, value) in kept {
-                    if !edge.contains_key(field) {
-                        edge.insert(field.clone(), value.clone());
-                    }
-                }
-            }
+            keep_unselected(edge, &stored_edges[*position]);
         }
         edges
             .last()

@@ -1278,12 +1278,24 @@ impl ShalomRuntime {
         let mut variable_sets: Vec<Option<Map<String, Value>>> = vec![variables.cloned()];
         let mut refetches: Vec<Arc<Notify>> = Vec::new();
 
+        // Every page size of a connection reads the same list, which is what
+        // its subscriptions are matched by.
+        let connection = selections.iter().find(|selection| selection.connection);
+        let matches = |observed: Option<&Map<String, Value>>| match (variables, connection) {
+            (None, _) => true,
+            (Some(_), Some(connection)) => {
+                selection_cache_key(connection, observed)
+                    == selection_cache_key(connection, variables)
+            }
+            (Some(variables), None) => observed == Some(variables),
+        };
+
         {
             let manager = self.subscriptions.lock();
             for state in manager.subscriptions.values() {
                 if let SubscriptionTarget::Operation(ctx) = &state.target
                     && ctx.get_operation_name() == op_name
-                    && (variables.is_none() || state.variables.as_ref() == variables)
+                    && matches(state.variables.as_ref())
                 {
                     refetches.push(state.refetch.clone());
                     if variables.is_none() && !variable_sets.contains(&state.variables) {

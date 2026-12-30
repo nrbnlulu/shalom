@@ -249,7 +249,7 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
         at_end: bool,
         plans: &SelectionPlans,
     ) -> anyhow::Result<Option<HashSet<CacheKey>>> {
-        use crate::connection::{EDGES, edge_node, edges_mut, is_inside};
+        use crate::connection::{EDGES, edge_node, edges_mut, is_inside, keep_unselected};
 
         let loaded = |cache: &mut NormalizedCache<S>| {
             cache
@@ -314,10 +314,12 @@ impl<'a, S: ShalomCacheValue> Normalizer<'a, S> {
             .iter()
             .position(|stored| edge_node(stored) == Some(&node));
         let moved = match position {
-            Some(position) if edges[position] == edge => false,
             Some(position) => {
+                let mut edge = edge;
+                keep_unselected(&mut edge, &edges[position]);
+                let differs = edges[position] != edge;
                 edges[position] = edge;
-                true
+                differs
             }
             None if at_end => {
                 edges.push(edge);

@@ -778,8 +778,14 @@ fn validate_connection_fields(
                     }),
                     "@connection requires `${after}` to be nullable and to have no default value"
                 );
+                let in_operation_directives: usize = op
+                    .directives
+                    .iter()
+                    .flat_map(|directive| &directive.arguments)
+                    .map(|argument| value_uses(&argument.value, after))
+                    .sum();
                 anyhow::ensure!(
-                    variable_uses(&op.selection_set, after) == 1,
+                    variable_uses(&op.selection_set, after) + in_operation_directives == 1,
                     "@connection sets `${after}`, so it cannot be used anywhere else in the operation"
                 );
                 found = Some(connection);
