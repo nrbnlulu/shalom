@@ -127,7 +127,7 @@ class AlbumGifSearch extends $AlbumGifSearch {
 
 Generated query/subscription APIs usually include:
 
-- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`, plus an optional `buildState` override — see [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
+- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`, plus an optional `buildState(context, ShalomDataState<ClassNameData> state)` override — see [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 - `ClassNameData`, nested result classes, and `ClassNameVariables` when variables exist.
 - `ClassNameObservable.observe(client)` for lower-level observation.
 - `ClassNameData.readFrom(cache)` and `ClassNameData.evictFrom(cache, {variables})` for mutation update callbacks.
@@ -138,49 +138,96 @@ Generated query/subscription APIs usually include:
 
 By default a failed request replaces the data: the widget builds `buildError`, also when it was showing data. After `variables` change it keeps building what it built before until the new variables answer.
 
-Override `buildState` on a `@Query`/`@Subscription` widget to decide yourself. It receives the last data together with the last failure, and says when they belong to the previous variables. Keep the rows and show a refresh-failed notice:
+Override `buildState` to decide yourself. Every generated `@Query`, `@Subscription` and `@Fragment` widget has it. It receives one `ShalomDataState<Data>` (from `package:shalom_flutter`), a sealed class, so a `switch` over it is checked for missing cases. Keep the rows and show a refresh-failed notice:
 
 ```dart
 @override
-Widget buildState(
-  BuildContext context, {
-  required AlbumsPageData? data,
-  required Object? error,
-  required bool fromPreviousVariables,
-}) {
-  if (data == null) {
-    return super.buildState(context, data: data, error: error, fromPreviousVariables: fromPreviousVariables);
-  }
-  return Column(
-    children: [
-      if (fromPreviousVariables)
-        const LinearProgressIndicator()
-      else if (error != null)
-        const Text('Refresh failed'),
-      Expanded(child: buildData(context, data)),
-    ],
-  );
-}
+Widget buildState(BuildContext context, ShalomDataState<AlbumsPageData> state) =>
+    switch (state) {
+      ShalomFailedWithData(:final data) => Column(
+        children: [
+          const Text('Refresh failed'),
+          Expanded(child: buildData(context, data)),
+        ],
+      ),
+      _ => super.buildState(context, state),
+    };
 ```
 
 What `buildState` receives:
 
-| State | `data` | `error` | `fromPreviousVariables` |
-|---|---|---|---|
-| First load | `null` | `null` | `false` |
-| Data received | the data | `null` | `false` |
-| Failed, no data yet | `null` | the failure | `false` |
-| Failed after data, same variables | the last data | the failure | `false` |
-| Data after a failure | the new data | `null` | `false` |
-| Variables changed, loading | held for the old variables | held for the old variables | `true` |
-| Variables changed and failed | `null` | the failure | `false` |
+| State | `buildState` receives | Without an override it builds |
+|---|---|---|
+| First load | `ShalomLoading()` | `buildLoading` |
+| Data received | `ShalomLoaded(data)` | `buildData` |
+| Request failed, no data yet | `ShalomFailed(failure)` | `buildError` |
+| Request failed after data, same variables | `ShalomFailedWithData(data, failure)` | `buildError` |
+| Data received after a failure | `ShalomLoaded(data)` | `buildData` |
+| Variables changed, new ones loading | `ShalomLoadingWithPrevious(previous)`, where `previous` is one of the three cases above, as held for the old variables | what it built for the old variables |
+| Variables changed, nothing held yet | `ShalomLoading()` | `buildLoading` |
+| Variables changed and the new ones failed | `ShalomFailed(failure)` | `buildError` |
 
-- `error` is a `GraphQLError` or a `LinkExceptionResponse`.
-- When `fromPreviousVariables` is false, `data` and `error` belong to the current variables. Old-variables data is never passed with a failure of the new variables; it is dropped when they fail.
-- Not overriding `buildState` keeps the default behaviour. `super.buildState(...)` runs it.
+- `data` is non-nullable in `ShalomLoaded` and `ShalomFailedWithData`. `failure` is a `GraphQLFailure`: a `GraphQLError` or a `LinkExceptionResponse`, and a `switch` over those two is exhaustive:
+
+```dart
+String message(GraphQLFailure failure) => switch (failure) {
+  GraphQLError(:final errors) => '${errors.first['message']}',
+  LinkExceptionResponse() => 'Could not reach the server',
+};
+```
+
+- `ShalomLoaded`, `ShalomFailed` and `ShalomFailedWithData` are passed only for the variables the widget observes now. What was received for other variables arrives inside `ShalomLoadingWithPrevious`. Old-variables data is never combined with a failure of the new variables; it is dropped when they fail.
+- An override that does not name `ShalomLoadingWithPrevious` and ends in `_ => super.buildState(context, state)` is called again with `previous`, so it builds old-variables rows the way it builds current ones. Add a `ShalomLoadingWithPrevious(:final previous)` case to show that new rows are loading.
+- Not overriding `buildState` keeps the default behaviour. `buildDefaultState(context, state)` is that behaviour and cannot be overridden.
 - `buildState` only chooses what to build. Whether a failed request is sent again is decided by `retryDelay` and `autoRefetch` — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
-- Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request with the same variables, so `fromPreviousVariables` stays false. It is always false for a widget without variables.
-- `@Fragment` widgets and `XScope` do not have it.
+- Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request with the same variables, so nothing is wrapped in `ShalomLoadingWithPrevious`. A widget without variables never gets that case. For a `@Fragment` widget the ref plays the role of the variables, and a failure is the deletion of its entity.
+- An error that is not a response, such as data that cannot be decoded, is a stream error. It never becomes a state: the widget keeps what it showed.
+
+In a mixin shared by many widgets, override it once. A generic mixin with an `on` clause can call `super`, and its type argument is inferred where it is applied:
+
+```dart
+mixin KeepsRows<TData> on ShalomDataBuilders<TData> {
+  @override
+  Widget buildState(BuildContext context, ShalomDataState<TData> state) =>
+      switch (state) {
+        ShalomFailedWithData(:final data) => Column(
+          children: [
+            const Text('Refresh failed'),
+            Expanded(child: buildData(context, data)),
+          ],
+        ),
+        _ => super.buildState(context, state),
+      };
+}
+
+class AlbumsPage extends $AlbumsPage with KeepsRows { ... }
+```
+
+A mixin without a type parameter reaches the widget through `ShalomDataBuilders<Object?>`. Use one of the two forms per widget: mixing an untyped `buildState` with a typed one does not compile.
+
+```dart
+mixin class AppWidgetMixin {
+  Widget buildLoading(BuildContext context) => const CircularProgressIndicator();
+  Widget buildError(BuildContext context, Object error) => Text('$error');
+
+  Widget buildState(BuildContext context, ShalomDataState<Object?> state) {
+    final widget = this as ShalomDataBuilders<Object?>;
+    return switch (state) {
+      ShalomFailedWithData(:final data) => Column(
+        children: [
+          const Text('Refresh failed'),
+          Expanded(child: widget.buildData(context, data)),
+        ],
+      ),
+      _ => widget.buildDefaultState(context, state),
+    };
+  }
+}
+
+class AlbumsPage extends $AlbumsPage with AppWidgetMixin { ... }
+```
+
+`XScope.state(ref:, builder:)` gives the same state to a fragment scope's builder; the default `XScope(...)` constructor with `builder`, `loadingBuilder` and `errorBuilder` is unchanged.
 
 ## Execution Policy
 
@@ -442,7 +489,7 @@ Generated fragment APIs include:
 - `ref.readFrom(cache)` and `ref.observe(client)`.
 - `FragmentNameData implements FragmentInterface`.
 - `FragmentNameData.entityKey(id)`.
-- `$FragmentName` widget and `FragmentNameScope`.
+- `$FragmentName` widget and `FragmentNameScope`, both with the optional state form described in [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 
 Parent operations should spread fragments and pass refs:
 
