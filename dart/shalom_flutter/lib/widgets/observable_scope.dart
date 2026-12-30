@@ -1,11 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:shalom/shalom.dart'
-    show
-        ShalomRuntimeClient,
-        GraphQLResponse,
-        GraphQLData,
-        GraphQLError,
-        LinkExceptionResponse;
+    show ShalomRuntimeClient, GraphQLResponse, GraphQLData, GraphQLFailure;
+import 'package:shalom_flutter/src/data_state.dart'
+    show ShalomDataState, ShalomStateWidgetBuilder;
 import 'package:shalom_flutter/src/observable_state_mixin.dart'
     show ShalomObservingState;
 
@@ -25,6 +22,10 @@ class ShalomDataScope<TData> extends StatefulWidget {
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
 
+  /// Set by [ShalomDataScope.state]. It builds every state; [builder],
+  /// [loadingBuilder] and [errorBuilder] are then not called.
+  final ShalomStateWidgetBuilder<TData>? stateBuilder;
+
   const ShalomDataScope({
     super.key,
     required this.identity,
@@ -32,7 +33,23 @@ class ShalomDataScope<TData> extends StatefulWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Observes like the default constructor and builds every state with
+  /// [builder]. The state says when data is held together with a failure,
+  /// and when what is held belongs to a previous [identity].
+  const ShalomDataScope.state({
+    super.key,
+    required this.identity,
+    required this.observe,
+    required ShalomStateWidgetBuilder<TData> builder,
+  })  : stateBuilder = builder,
+        builder = _unused,
+        loadingBuilder = null,
+        errorBuilder = null;
+
+  static Widget _unused(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   State<ShalomDataScope<TData>> createState() => _ShalomDataScopeState<TData>();
@@ -42,7 +59,10 @@ class _ShalomDataScopeState<TData> extends State<ShalomDataScope<TData>>
     with ShalomObservingState<TData, ShalomDataScope<TData>> {
   TData? _data;
   bool _hasData = false;
-  Object? _error;
+  GraphQLFailure? _error;
+  // The identities that [_data] and the last response were received for.
+  Object? _dataIdentity;
+  Object? _heldIdentity;
 
   @override
   void reassemble() {
@@ -51,6 +71,8 @@ class _ShalomDataScopeState<TData> extends State<ShalomDataScope<TData>>
       _data = null;
       _hasData = false;
       _error = null;
+      _dataIdentity = null;
+      _heldIdentity = null;
     });
   }
 
@@ -74,14 +96,30 @@ class _ShalomDataScopeState<TData> extends State<ShalomDataScope<TData>>
           _data = data;
           _hasData = true;
           _error = null;
-        case GraphQLError() || LinkExceptionResponse():
-          _error = response;
+          _dataIdentity = widget.identity;
+        case final GraphQLFailure failure:
+          _error = failure;
       }
+      _heldIdentity = widget.identity;
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = widget.stateBuilder;
+    if (stateBuilder != null) {
+      // Data of another identity is not held together with this failure.
+      final hasData = _hasData && _dataIdentity == _heldIdentity;
+      return stateBuilder(
+        context,
+        ShalomDataState.held(
+          data: hasData ? _data : null,
+          hasData: hasData,
+          failure: _error,
+          fromPrevious: _heldIdentity != widget.identity,
+        ),
+      );
+    }
     final error = _error;
     if (error != null && widget.errorBuilder != null) {
       return widget.errorBuilder!(context, error);
