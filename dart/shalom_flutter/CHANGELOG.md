@@ -1,3 +1,10 @@
+## 0.1.1
+
+* Add `ShalomDataState` and `ShalomDataBuilders`: generated `@Query`, `@Subscription` and `@Fragment` widgets can override `buildState` and see the data they still hold when a request fails.
+* Add `ShalomConnectionBuilders` for `@connection` widgets.
+* Add `ShalomDataScope.state`.
+* Require `shalom` 0.1.14.
+
 ## 0.1.0
 
 * `ShalomDebugPanel` (cache inspector) is now built only on `package:flutter/widgets.dart`.

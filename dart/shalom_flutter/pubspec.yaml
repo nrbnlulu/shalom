@@ -1,6 +1,6 @@
 name: shalom_flutter
 description: "Flutter widgets for the Shalom GraphQL client."
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nrbnlulu/shalom
 repository: https://github.com/nrbnlulu/shalom
 
@@ -11,7 +11,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  shalom: ^0.1.0
+  shalom: ^0.1.14
 
 dev_dependencies:
   flutter_test:
