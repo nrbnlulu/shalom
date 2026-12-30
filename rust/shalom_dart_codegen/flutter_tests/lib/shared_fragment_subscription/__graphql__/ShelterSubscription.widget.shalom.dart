@@ -9,7 +9,8 @@ import 'package:shalom_flutter/shalom_flutter.dart';
 import 'ShelterSubscription.shalom.dart';
 import 'DogFrag.shalom.dart';
 
-abstract class $ShelterSubscription extends StatefulWidget {
+abstract class $ShelterSubscription extends StatefulWidget
+    with ShalomDataBuilders<ShelterSubscriptionData> {
   static String operation$Name() => 'ShelterSubscription';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -34,7 +35,7 @@ abstract class $ShelterSubscription extends StatefulWidget {
 class _$ShelterSubscriptionState extends State<$ShelterSubscription>
     with ShalomObservingState<ShelterSubscriptionData, $ShelterSubscription> {
   ShelterSubscriptionData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -73,16 +74,15 @@ class _$ShelterSubscriptionState extends State<$ShelterSubscription>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          _error = failure;
       }
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(data: _data, failure: _error),
+  );
 }

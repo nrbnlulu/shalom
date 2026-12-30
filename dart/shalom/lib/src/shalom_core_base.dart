@@ -298,7 +298,15 @@ sealed class GraphQLResponse<T> {
   const GraphQLResponse();
 }
 
-class LinkExceptionResponse<T> extends GraphQLResponse<T> {
+/// A response without data: a [GraphQLError] or a [LinkExceptionResponse].
+///
+/// A [GraphQLResponse] is a [GraphQLData] or one of these two, so a switch
+/// over [GraphQLData] and [GraphQLFailure] is exhaustive, and so is a switch
+/// over [GraphQLError] and [LinkExceptionResponse] for a [GraphQLFailure].
+sealed class GraphQLFailure {}
+
+class LinkExceptionResponse<T> extends GraphQLResponse<T>
+    implements GraphQLFailure {
   final List<Exception> errors;
   const LinkExceptionResponse(this.errors);
 }
@@ -311,7 +319,7 @@ class GraphQLData<T> extends GraphQLResponse<T> {
   const GraphQLData({required this.data, this.errors, this.extensions});
 }
 
-class GraphQLError<T> extends GraphQLResponse<T> {
+class GraphQLError<T> extends GraphQLResponse<T> implements GraphQLFailure {
   final List<JsonObject> errors;
   final JsonObject? extensions;
 

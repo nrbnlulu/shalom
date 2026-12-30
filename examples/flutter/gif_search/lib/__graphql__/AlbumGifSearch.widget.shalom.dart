@@ -6,10 +6,12 @@ export 'AlbumGifSearch.shalom.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:shalom_flutter/shalom_flutter.dart';
+
 import 'AlbumGifSearch.shalom.dart';
 
-abstract class $AlbumGifSearch extends StatefulWidget {
-  String operation$Name() => 'AlbumGifSearch';
+abstract class $AlbumGifSearch extends StatefulWidget
+    with ShalomDataBuilders<AlbumGifSearchData> {
+  static String operation$Name() => 'AlbumGifSearch';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
   final shalom_core.RetryDelay retryDelay;
@@ -34,8 +36,10 @@ abstract class $AlbumGifSearch extends StatefulWidget {
 
 class _$AlbumGifSearchState extends State<$AlbumGifSearch>
     with ShalomObservingState<AlbumGifSearchData, $AlbumGifSearch> {
+  // The variables that [_data] and [_error] were received for.
+  AlbumGifSearchVariables? _variables$;
   AlbumGifSearchData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -75,16 +79,21 @@ class _$AlbumGifSearchState extends State<$AlbumGifSearch>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+  );
 }
