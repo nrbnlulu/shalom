@@ -389,7 +389,13 @@ fn validate_documents_with_fragments(
         let augmented_res = parser.parse_executable(schema, &augmented_content, file);
         match augmented_res {
             Ok(augmented_doc) => {
-                let validated = augmented_doc.validate(schema);
+                // Validation reports the same mistake, without naming the operation.
+                let validated = crate::operation::variables::ensure_declared(&augmented_doc)
+                    .and_then(|()| {
+                        augmented_doc
+                            .validate(schema)
+                            .map_err(|e| anyhow::anyhow!("{e}"))
+                    });
                 match validated {
                     Ok(valid_doc) => all_valid_docs.push((valid_doc, file.clone())),
                     Err(e) => {
@@ -535,27 +541,11 @@ pub fn parse_directory(
         &fragment_sdls,
         &schema,
         strict,
-    )
-    .map_err(|e| {
-        if strict {
-            panic!("failed to validate docs with injected fragments {e}")
-        }
-        e
-    })?;
+    )?;
     // Build fragment dependencies and get topological order
-    let order = build_fragment_dependencies(&fragment_defs).map_err(|e| {
-        if strict {
-            panic!("failed to build frag deps {e}")
-        }
-        e
-    })?;
+    let order = build_fragment_dependencies(&fragment_defs)?;
     // Parse and register fragments
-    parse_and_register_fragments(fragment_defs, order, &global_ctx, false).map_err(|e| {
-        if strict {
-            panic!("failed to build frag deps {e}")
-        }
-        e
-    })?;
+    parse_and_register_fragments(fragment_defs, order, &global_ctx, false)?;
 
     // Parse and register operations
     parse_and_register_operations(

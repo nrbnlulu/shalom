@@ -141,6 +141,11 @@ fn test_fragment_concrete_spread_interface_frag_dart() {
 }
 
 #[test]
+fn test_fragment_variables_dart() {
+    run_dart_tests_for_usecase("fragment_variables");
+}
+
+#[test]
 fn test_one_of_input_dart() {
     run_dart_tests_for_usecase("one_of_input");
 }

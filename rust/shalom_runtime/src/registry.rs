@@ -110,9 +110,12 @@ impl CacheRegistry {
         anchor: Option<&str>,
         variables: Option<&'a Map<String, Value>>,
     ) -> Option<Cow<'a, Map<String, Value>>> {
+        if anchor.is_some() {
+            return variables.map(Cow::Borrowed);
+        }
         match self.global_ctx().get_operation(name) {
-            Some(op) if anchor.is_none() => operation_variables(&op, variables),
-            _ => variables.map(Cow::Borrowed),
+            Some(op) => operation_variables(&op, variables),
+            None => variables.map(Cow::Borrowed),
         }
     }
 

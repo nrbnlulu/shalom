@@ -1,0 +1,15 @@
+type Query {
+  sites: [Site!]!
+}
+
+type Site {
+  id: ID!
+  name: String!
+  label(lang: String): String
+  labels(langs: [String]): [String!]
+  search(filter: LabelFilter): String
+}
+
+input LabelFilter {
+  lang: String
+}

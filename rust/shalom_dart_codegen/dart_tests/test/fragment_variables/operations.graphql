@@ -1,0 +1,41 @@
+fragment SiteLabel on Site {
+  label(lang: $lang)
+}
+
+fragment SiteSearch on Site {
+  labels(langs: [$lang])
+  search(filter: { lang: $lang })
+}
+
+fragment SiteOuter on Site {
+  name
+  ...SiteSearch
+}
+
+query SiteLabels($lang: String) @observe {
+  sites {
+    id
+    ...SiteLabel
+  }
+}
+
+query SiteLabelsDefault($lang: String = "en") @observe {
+  sites {
+    id
+    ...SiteLabel
+  }
+}
+
+query SiteLabelsRequired($lang: String!) {
+  sites {
+    id
+    ...SiteLabel
+  }
+}
+
+query SiteNested($lang: String) @observe {
+  sites {
+    id
+    ...SiteOuter
+  }
+}

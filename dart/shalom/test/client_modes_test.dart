@@ -241,6 +241,67 @@ void _clientTests({required bool worker}) {
     expect((second.last!.data.data['item'] as Map)['id'], 'b');
   });
 
+  test(
+    'a fragment uses the variables of the operation that spreads it',
+    () async {
+      final client = ShalomRuntimeClient.create(
+        schemaSdl:
+            'type Query { users: [User!]! } '
+            'type User { id: ID!, label(lang: String): String }',
+        link: _Link(),
+        useWorkerIsolate: worker,
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document:
+            r'query Labels($lang: String = "en") { users { id ...Label } } '
+            r'fragment Label on User { label(lang: $lang) }',
+      );
+      JsonObject users(String label) => {
+        'users': [
+          {'id': '1', 'label': label},
+        ],
+      };
+      Future<JsonObject?> read([JsonObject? variables]) =>
+          client.readJsonOperation(name: 'Labels', variables: variables);
+
+      await client.writeJsonOperation(
+        name: 'Labels',
+        variables: {'lang': 'fr'},
+        data: users('Bonjour'),
+      );
+      // Without the variable the declared default selects the entry.
+      await client.writeJsonOperation(name: 'Labels', data: users('Hello'));
+
+      expect(await read({'lang': 'fr'}), users('Bonjour'));
+      expect(await read({'lang': 'en'}), users('Hello'));
+      expect(await read(), users('Hello'));
+      expect(await read({'lang': 'de'}), isNull);
+    },
+  );
+
+  test(
+    'a fragment variable the operation does not declare is rejected',
+    () {
+      expect(
+        () => client.registerOperation(
+          document:
+              r'query Undeclared { users { id ...Named } } '
+              r'fragment Named on User { name(lang: $lang) }',
+        ),
+        throwsA(
+          predicate(
+            (error) =>
+                '$error'.contains('operation `Undeclared`') &&
+                '$error'.contains('fragment `Named`') &&
+                '$error'.contains(r'`$lang`'),
+          ),
+        ),
+      );
+    },
+    skip: worker ? 'a worker reports registration errors asynchronously' : null,
+  );
+
   test('cancelled watchers stop receiving', () async {
     final kept = _Watcher(_watchUser(client));
     final cancelled = _Watcher(_watchUser(client));
