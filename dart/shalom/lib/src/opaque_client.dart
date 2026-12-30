@@ -957,13 +957,20 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       timer?.cancel();
       bool current() => active() && token == serial;
       var failed = false;
+      // The refetch interval, once the request is known to be a query.
+      Duration? poll;
+      void schedule(Duration? delay) {
+        timer?.cancel();
+        if (delay != null) timer = Timer(delay, fetch);
+      }
+
       void error(List<Exception> errors) {
         if (!current() || failed) return;
         failed = true;
         needsNetworkResult = true;
         network?.cancel().ignore();
         controller.add(LinkExceptionResponse(errors));
-        if (retry != null) timer = Timer(retry, fetch);
+        schedule(retry ?? poll);
       }
 
       try {
@@ -972,6 +979,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
         await previous?.cancel();
         if (!current()) return;
         final request = _cache.requestFor(name, vars);
+        if (request.opType == OperationType.Query) poll = refetch;
         final transport = _link.request(request: request).asyncMap<void>((
           event,
         ) async {
@@ -1004,6 +1012,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
                 controller.add(
                   GraphQLError(errors: errors, extensions: extensions),
                 );
+                schedule(poll);
               case LinkExceptionResponse(:final errors):
                 error(errors);
             }
@@ -1020,18 +1029,14 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
                 ),
               ]),
             );
+            schedule(poll);
           }
         });
         network = transport.listen(
           (_) {},
           onError: (Object e) => error([e is Exception ? e : Exception('$e')]),
           onDone: () {
-            if (current() &&
-                !failed &&
-                refetch != null &&
-                request.opType == OperationType.Query) {
-              timer = Timer(refetch, fetch);
-            }
+            if (current() && !failed) schedule(poll);
           },
         );
       } catch (e) {

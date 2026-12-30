@@ -8,7 +8,8 @@ import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:shalom_flutter/shalom_flutter.dart';
 import 'UserWidget.shalom.dart';
 
-abstract class $UserWidget extends StatefulWidget {
+abstract class $UserWidget extends StatefulWidget
+    with ShalomDataBuilders<UserWidgetData> {
   static String operation$Name() => 'UserWidget';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -34,8 +35,10 @@ abstract class $UserWidget extends StatefulWidget {
 
 class _$UserWidgetState extends State<$UserWidget>
     with ShalomObservingState<UserWidgetData, $UserWidget> {
+  // The variables that [_data] and [_error] were received for.
+  UserWidgetVariables? _variables$;
   UserWidgetData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -75,16 +78,21 @@ class _$UserWidgetState extends State<$UserWidget>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+  );
 }

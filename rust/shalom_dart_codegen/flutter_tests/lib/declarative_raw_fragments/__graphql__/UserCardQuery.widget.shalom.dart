@@ -10,7 +10,8 @@ import 'UserCardQuery.shalom.dart';
 import '../fragments/__graphql__/UserIdentity.shalom.dart';
 import '../more_fragments/__graphql__/UserCard.shalom.dart';
 
-abstract class $UserCardQuery extends StatefulWidget {
+abstract class $UserCardQuery extends StatefulWidget
+    with ShalomDataBuilders<UserCardQueryData> {
   static String operation$Name() => 'UserCardQuery';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -36,8 +37,10 @@ abstract class $UserCardQuery extends StatefulWidget {
 
 class _$UserCardQueryState extends State<$UserCardQuery>
     with ShalomObservingState<UserCardQueryData, $UserCardQuery> {
+  // The variables that [_data] and [_error] were received for.
+  UserCardQueryVariables? _variables$;
   UserCardQueryData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -77,16 +80,21 @@ class _$UserCardQueryState extends State<$UserCardQuery>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+  );
 }

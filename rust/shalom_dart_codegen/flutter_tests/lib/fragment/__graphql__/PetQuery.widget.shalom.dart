@@ -9,7 +9,8 @@ import 'package:shalom_flutter/shalom_flutter.dart';
 import 'PetQuery.shalom.dart';
 import 'PetWidget.shalom.dart';
 
-abstract class $PetQuery extends StatefulWidget {
+abstract class $PetQuery extends StatefulWidget
+    with ShalomDataBuilders<PetQueryData> {
   static String operation$Name() => 'PetQuery';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -35,8 +36,10 @@ abstract class $PetQuery extends StatefulWidget {
 
 class _$PetQueryState extends State<$PetQuery>
     with ShalomObservingState<PetQueryData, $PetQuery> {
+  // The variables that [_data] and [_error] were received for.
+  PetQueryVariables? _variables$;
   PetQueryData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -76,16 +79,21 @@ class _$PetQueryState extends State<$PetQuery>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+  );
 }

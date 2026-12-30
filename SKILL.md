@@ -172,12 +172,107 @@ class AlbumGifSearch extends $AlbumGifSearch {
 
 Generated query/subscription APIs usually include:
 
-- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`.
+- `$ClassName`, a widget base with `buildLoading`, `buildError`, and `buildData`, plus an optional `buildState(context, ShalomDataState<ClassNameData> state)` override — see [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 - `ClassNameData`, nested result classes, and `ClassNameVariables` when variables exist.
 - `ClassNameObservable.observe(client)` for lower-level observation.
 - `ClassNameData.readFrom(cache)` and `ClassNameData.evictFrom(cache, {variables})` for mutation update callbacks.
 - `executionPolicy`, defaulting to `ExecutionPolicyInput.cacheFirst`.
 - `retryDelay` and `autoRefetch` for resilience — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
+
+## Keeping Data When A Request Fails
+
+By default a failed request replaces the data: the widget builds `buildError`, also when it was showing data. After `variables` change it keeps building what it built before until the new variables answer.
+
+Override `buildState` to decide yourself. Every generated `@Query`, `@Subscription` and `@Fragment` widget has it. It receives one `ShalomDataState<Data>` (from `package:shalom_flutter`), a sealed class, so a `switch` over it is checked for missing cases. Keep the rows and show a refresh-failed notice:
+
+```dart
+@override
+Widget buildState(BuildContext context, ShalomDataState<AlbumsPageData> state) =>
+    switch (state) {
+      ShalomFailedWithData(:final data) => Column(
+        children: [
+          const Text('Refresh failed'),
+          Expanded(child: buildData(context, data)),
+        ],
+      ),
+      _ => super.buildState(context, state),
+    };
+```
+
+What `buildState` receives:
+
+| State | `buildState` receives | Without an override it builds |
+|---|---|---|
+| First load | `ShalomLoading()` | `buildLoading` |
+| Data received | `ShalomLoaded(data)` | `buildData` |
+| Request failed, no data yet | `ShalomFailed(failure)` | `buildError` |
+| Request failed after data, same variables | `ShalomFailedWithData(data, failure)` | `buildError` |
+| Data received after a failure | `ShalomLoaded(data)` | `buildData` |
+| Variables changed, new ones loading | `ShalomLoadingWithPrevious(previous)`, where `previous` is one of the three cases above, as held for the old variables | what it built for the old variables |
+| Variables changed, nothing held yet | `ShalomLoading()` | `buildLoading` |
+| Variables changed and the new ones failed | `ShalomFailed(failure)` | `buildError` |
+
+- `data` is non-nullable in `ShalomLoaded` and `ShalomFailedWithData`. `failure` is a `GraphQLFailure`: a `GraphQLError` or a `LinkExceptionResponse`, and a `switch` over those two is exhaustive:
+
+```dart
+String message(GraphQLFailure failure) => switch (failure) {
+  GraphQLError(:final errors) => '${errors.first['message']}',
+  LinkExceptionResponse() => 'Could not reach the server',
+};
+```
+
+- `ShalomLoaded`, `ShalomFailed` and `ShalomFailedWithData` are passed only for the variables the widget observes now. What was received for other variables arrives inside `ShalomLoadingWithPrevious`. Old-variables data is never combined with a failure of the new variables; it is dropped when they fail.
+- An override that does not name `ShalomLoadingWithPrevious` and ends in `_ => super.buildState(context, state)` is called again with `previous`, so it builds old-variables rows the way it builds current ones. Add a `ShalomLoadingWithPrevious(:final previous)` case to show that new rows are loading.
+- Not overriding `buildState` keeps the default behaviour. `buildDefaultState(context, state)` is that behaviour and cannot be overridden.
+- `buildState` only chooses what to build. Whether a failed request is sent again is decided by `retryDelay` and `autoRefetch` — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
+- Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request with the same variables, so nothing is wrapped in `ShalomLoadingWithPrevious`. A widget without variables never gets that case. For a `@Fragment` widget the ref plays the role of the variables, and a failure is the deletion of its entity.
+- An error that is not a response, such as data that cannot be decoded, is a stream error. It never becomes a state: the widget keeps what it showed.
+
+In a mixin shared by many widgets, override it once. A generic mixin with an `on` clause can call `super`, and its type argument is inferred where it is applied:
+
+```dart
+mixin KeepsRows<TData> on ShalomDataBuilders<TData> {
+  @override
+  Widget buildState(BuildContext context, ShalomDataState<TData> state) =>
+      switch (state) {
+        ShalomFailedWithData(:final data) => Column(
+          children: [
+            const Text('Refresh failed'),
+            Expanded(child: buildData(context, data)),
+          ],
+        ),
+        _ => super.buildState(context, state),
+      };
+}
+
+class AlbumsPage extends $AlbumsPage with KeepsRows { ... }
+```
+
+A mixin without a type parameter reaches the widget through `ShalomDataBuilders<Object?>`. Use one of the two forms per widget: mixing an untyped `buildState` with a typed one does not compile.
+
+```dart
+mixin class AppWidgetMixin {
+  Widget buildLoading(BuildContext context) => const CircularProgressIndicator();
+  Widget buildError(BuildContext context, Object error) => Text('$error');
+
+  Widget buildState(BuildContext context, ShalomDataState<Object?> state) {
+    final widget = this as ShalomDataBuilders<Object?>;
+    return switch (state) {
+      ShalomFailedWithData(:final data) => Column(
+        children: [
+          const Text('Refresh failed'),
+          Expanded(child: widget.buildData(context, data)),
+        ],
+      ),
+      _ => widget.buildDefaultState(context, state),
+    };
+  }
+}
+
+class AlbumsPage extends $AlbumsPage with AppWidgetMixin { ... }
+```
+
+`XScope.state(ref:, builder:)` gives the same state to a fragment scope's builder; the default `XScope(...)` constructor with `builder`, `loadingBuilder` and `errorBuilder` is unchanged.
 
 ## Execution Policy
 
@@ -211,10 +306,14 @@ The widget keeps an active observer for as long as it's in the tree, so GC won't
 
 ## Retry And Auto-Refetch
 
-Generated query/subscription widgets (and `ShalomRuntimeClient.request`) accept two independent, orthogonal knobs for resilience:
+Generated query/subscription widgets (and `ShalomRuntimeClient.request`) accept two knobs for resilience:
 
-- `retryDelay` (a `RetryDelay`) — if the link reports a transport error (e.g. a dropped connection), the error is always emitted on the stream immediately, and if `retryDelay` resolves to a delay, the whole operation is re-issued after it. Defaults to `RetryDelay.inherit()`, which uses the runtime's global default (`runtimeConfig(defaultRetryDelay: ...)`); `RetryDelay.disabled()` turns it off for one call; `RetryDelay.after(duration)` overrides the delay per call. A GraphQL-level error is terminal and never retried — only transport errors are. `ShalomRuntimeClient.mutate` defaults to `RetryDelay.disabled()` since blindly re-sending a mutation after a network blip can duplicate a side effect; opt in explicitly if the mutation is known to be idempotent.
-- `autoRefetch` (a `Duration?`) — independent of any error, re-issues the operation on a plain timer as long as it's still observed. Only meaningful for queries (subscriptions stay open on their own; polling a mutation on a timer doesn't make sense). `null` (the default) means no polling.
+- `retryDelay` (a `RetryDelay`) — if the link reports a transport error (e.g. a dropped connection), the error is always emitted on the stream immediately, and if `retryDelay` resolves to a delay, the whole operation is re-issued after it. Defaults to `RetryDelay.inherit()`, which uses the runtime's global default (`runtimeConfig(defaultRetryDelay: ...)`); `RetryDelay.disabled()` turns it off for one call; `RetryDelay.after(duration)` overrides the delay per call. A GraphQL-level error or a response that cannot be normalized is never retried — only transport errors are. `ShalomRuntimeClient.mutate` defaults to `RetryDelay.disabled()` since blindly re-sending a mutation after a network blip can duplicate a side effect; opt in explicitly if the mutation is known to be idempotent.
+- `autoRefetch` (a `Duration?`) — re-issues a query on a plain timer as long as it's still observed: each time a request finishes, the next one is sent after the interval. That includes a request that failed. A GraphQL error, a transport error or a response that cannot be normalized is emitted once, and the query is requested again after the interval, so a poll that fails does not end the polling. Only meaningful for queries (subscriptions stay open on their own; polling a mutation on a timer doesn't make sense). `null` (the default) means no polling.
+
+The two combine as follows for a query that sets both: after a transport error the next request is sent after `retryDelay` instead of the `autoRefetch` interval (one request, not two); after a GraphQL error or a normalization failure, which `retryDelay` does not cover, it is sent after the `autoRefetch` interval. Without `autoRefetch`, a failed request is only sent again by `retryDelay` (transport errors) or by evicting the operation.
+
+The first data after a failed request is always delivered, also when it equals the data received before the failure, so a widget showing the error returns to `buildData`. While polls keep succeeding, a result equal to the previous one is not delivered again.
 
 ```dart
 AlbumsPage(
@@ -439,7 +538,7 @@ Generated fragment APIs include:
 - `ref.readFrom(cache)` and `ref.observe(client)`.
 - `FragmentNameData implements FragmentInterface`.
 - `FragmentNameData.entityKey(id)`.
-- `$FragmentName` widget and `FragmentNameScope`.
+- `$FragmentName` widget and `FragmentNameScope`, both with the optional state form described in [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 
 Parent operations should spread fragments and pass refs:
 

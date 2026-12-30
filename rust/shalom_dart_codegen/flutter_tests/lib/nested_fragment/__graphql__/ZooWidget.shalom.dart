@@ -82,6 +82,7 @@ class ZooWidget_cages {
   static String G__typename = "Cage";
 
   /// class members
+
   final String id;
 
   final String name;
@@ -113,7 +114,9 @@ class ZooWidget_cages {
 
   static ZooWidget_cages fromJson(shalom_core.JsonObject data) {
     final String id$value = data['id'] as String;
+
     final String name$value = data['name'] as String;
+
     return ZooWidget_cages(id: id$value, name: name$value);
   }
 
@@ -209,7 +212,8 @@ final class ZooWidgetData implements ZooWidget, shalom_core.FragmentInterface {
   });
 }
 
-abstract class $ZooWidget extends StatelessWidget {
+abstract class $ZooWidget extends StatelessWidget
+    with ShalomDataBuilders<ZooWidgetData> {
   final ZooWidgetRef ref;
   const $ZooWidget({super.key, required this.ref});
 
@@ -219,12 +223,7 @@ abstract class $ZooWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ZooWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return ZooWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -233,6 +232,7 @@ class ZooWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<ZooWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<ZooWidgetData>? stateBuilder;
 
   const ZooWidgetScope({
     super.key,
@@ -240,10 +240,33 @@ class ZooWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const ZooWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<ZooWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<ZooWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<ZooWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

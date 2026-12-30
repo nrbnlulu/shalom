@@ -9,7 +9,8 @@ import 'package:shalom_flutter/shalom_flutter.dart';
 import 'UnwrapQuery.shalom.dart';
 import '../../fragment/__graphql__/PetWidget.shalom.dart';
 
-abstract class $UnwrapQuery extends StatefulWidget {
+abstract class $UnwrapQuery extends StatefulWidget
+    with ShalomDataBuilders<UnwrapQueryData> {
   static String operation$Name() => 'UnwrapQuery';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -35,8 +36,10 @@ abstract class $UnwrapQuery extends StatefulWidget {
 
 class _$UnwrapQueryState extends State<$UnwrapQuery>
     with ShalomObservingState<UnwrapQueryData, $UnwrapQuery> {
+  // The variables that [_data] and [_error] were received for.
+  UnwrapQueryVariables? _variables$;
   UnwrapQueryData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -76,16 +79,21 @@ class _$UnwrapQueryState extends State<$UnwrapQuery>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+  );
 }

@@ -6,12 +6,14 @@ export 'AlbumsPage.shalom.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:shalom_flutter/shalom_flutter.dart';
+
 import 'AlbumsPage.shalom.dart';
 import 'AlbumGif.shalom.dart';
 import 'AlbumWidget.shalom.dart';
 
-abstract class $AlbumsPage extends StatefulWidget {
-  String operation$Name() => 'AlbumsPage';
+abstract class $AlbumsPage extends StatefulWidget
+    with ShalomDataBuilders<AlbumsPageData> {
+  static String operation$Name() => 'AlbumsPage';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
   final shalom_core.RetryDelay retryDelay;
@@ -35,7 +37,7 @@ abstract class $AlbumsPage extends StatefulWidget {
 class _$AlbumsPageState extends State<$AlbumsPage>
     with ShalomObservingState<AlbumsPageData, $AlbumsPage> {
   AlbumsPageData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -72,16 +74,15 @@ class _$AlbumsPageState extends State<$AlbumsPage>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          _error = failure;
       }
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(context, _data!);
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(data: _data, failure: _error),
+  );
 }

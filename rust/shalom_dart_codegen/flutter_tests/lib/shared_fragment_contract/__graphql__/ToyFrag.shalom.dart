@@ -135,7 +135,8 @@ final class ToyFragData implements ToyFrag, shalom_core.FragmentInterface {
   });
 }
 
-abstract class $ToyFrag extends StatelessWidget {
+abstract class $ToyFrag extends StatelessWidget
+    with ShalomDataBuilders<ToyFragData> {
   final ToyFragRef ref;
   const $ToyFrag({super.key, required this.ref});
 
@@ -145,12 +146,7 @@ abstract class $ToyFrag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ToyFragScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return ToyFragScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -159,6 +155,7 @@ class ToyFragScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<ToyFragData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<ToyFragData>? stateBuilder;
 
   const ToyFragScope({
     super.key,
@@ -166,10 +163,33 @@ class ToyFragScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const ToyFragScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<ToyFragData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<ToyFragData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<ToyFragData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

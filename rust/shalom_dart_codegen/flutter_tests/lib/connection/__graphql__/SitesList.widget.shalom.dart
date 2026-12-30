@@ -8,7 +8,8 @@ import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:shalom_flutter/shalom_flutter.dart';
 import 'SitesList.shalom.dart';
 
-abstract class $SitesList extends StatefulWidget {
+abstract class $SitesList extends StatefulWidget
+    with ShalomConnectionBuilders<SitesListData> {
   static String operation$Name() => 'SitesList';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -41,8 +42,10 @@ abstract class $SitesList extends StatefulWidget {
 
 class _$SitesListState extends State<$SitesList>
     with ShalomObservingState<SitesListData, $SitesList> {
+  // The variables that [_data] and [_error] were received for.
+  SitesListVariables? _variables$;
   SitesListData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
   shalom_core.ShalomRuntimeClient? _client$;
   bool _loadingNextPage$ = false;
   Object? _nextPageError$;
@@ -123,25 +126,27 @@ class _$SitesListState extends State<$SitesList>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          if (_variables$ != widget.variables) _data = null;
+          _error = failure;
       }
+      _variables$ = widget.variables;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_error != null) return widget.buildError(context, _error!);
-    if (_data == null) return widget.buildLoading(context);
-    return widget.buildData(
-      context,
-      _data!,
-      shalom_core.ConnectionPaging(
-        hasNextPage: _data!.sitesConnection.pageInfo.hasNextPage == true,
-        isLoadingNextPage: _loadingNextPage$,
-        nextPageError: _nextPageError$,
-        loadNextPage: _loadNextPage$,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => widget.buildState(
+    context,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
+    shalom_core.ConnectionPaging(
+      hasNextPage: _data?.sitesConnection.pageInfo.hasNextPage == true,
+      isLoadingNextPage: _loadingNextPage$,
+      nextPageError: _nextPageError$,
+      loadNextPage: _loadNextPage$,
+    ),
+  );
 }

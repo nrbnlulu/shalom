@@ -175,6 +175,11 @@ fn test_flutter_user_widget() {
 }
 
 #[test]
+fn test_flutter_widget_data_on_error() {
+    common::run_flutter_tests("widget_data_on_error_test.dart");
+}
+
+#[test]
 fn test_flutter_observable_scope() {
     common::run_flutter_tests("observable_scope_test.dart");
 }

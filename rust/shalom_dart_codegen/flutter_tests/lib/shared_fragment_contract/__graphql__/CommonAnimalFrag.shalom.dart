@@ -142,6 +142,7 @@ final class CommonAnimalFragData$Cat extends CommonAnimalFragData {
 
   static CommonAnimalFragData$Cat fromJson(shalom_core.JsonObject data) {
     final String id$value = data['id'] as String;
+
     return CommonAnimalFragData$Cat(id: id$value);
   }
 
@@ -191,6 +192,7 @@ final class CommonAnimalFragData$Dog extends CommonAnimalFragData {
 
   static CommonAnimalFragData$Dog fromJson(shalom_core.JsonObject data) {
     final String id$value = data['id'] as String;
+
     return CommonAnimalFragData$Dog(id: id$value);
   }
 
@@ -216,7 +218,8 @@ final class CommonAnimalFragData$Unknown extends CommonAnimalFragData {
   shalom_core.ShalomJsonValue toShalomValue() => throw UnimplementedError();
 }
 
-abstract class $CommonAnimalFrag extends StatelessWidget {
+abstract class $CommonAnimalFrag extends StatelessWidget
+    with ShalomDataBuilders<CommonAnimalFragData> {
   final CommonAnimalFragRef ref;
   const $CommonAnimalFrag({super.key, required this.ref});
 
@@ -226,12 +229,7 @@ abstract class $CommonAnimalFrag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CommonAnimalFragScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return CommonAnimalFragScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -240,6 +238,7 @@ class CommonAnimalFragScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<CommonAnimalFragData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<CommonAnimalFragData>? stateBuilder;
 
   const CommonAnimalFragScope({
     super.key,
@@ -247,10 +246,33 @@ class CommonAnimalFragScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const CommonAnimalFragScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<CommonAnimalFragData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<CommonAnimalFragData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<CommonAnimalFragData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

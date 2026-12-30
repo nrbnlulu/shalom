@@ -367,7 +367,7 @@ final class {{ fragment_name }}Data implements {{ fragment_name }}, shalom_core.
 {% endif %}
 
 {% if not context.is_pure_dart -%}
-abstract class ${{ fragment_name }} extends StatelessWidget {
+abstract class ${{ fragment_name }} extends StatelessWidget with ShalomDataBuilders<{{ fragment_name }}Data> {
   final {{ fragment_name }}Ref ref;
   const ${{ fragment_name }}({super.key, required this.ref});
 
@@ -377,12 +377,7 @@ abstract class ${{ fragment_name }} extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return {{ fragment_name }}Scope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return {{ fragment_name }}Scope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -391,6 +386,7 @@ class {{ fragment_name }}Scope extends StatelessWidget {
   final ShalomDataWidgetBuilder<{{ fragment_name }}Data> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<{{ fragment_name }}Data>? stateBuilder;
 
   const {{ fragment_name }}Scope({
     super.key,
@@ -398,10 +394,32 @@ class {{ fragment_name }}Scope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const {{ fragment_name }}Scope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<{{ fragment_name }}Data> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) => const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<{{ fragment_name }}Data>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<{{ fragment_name }}Data>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

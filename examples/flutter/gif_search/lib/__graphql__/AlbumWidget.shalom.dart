@@ -3,12 +3,14 @@
 // Fragment: AlbumWidget
 
 import "../graphql/__graphql__/schema.shalom.dart";
+
 import 'package:shalom/shalom.dart' as shalom_core;
 import 'package:collection/collection.dart';
 
 import 'AlbumGif.shalom.dart';
 
 import 'dart:async' show Stream;
+
 import 'package:flutter/widgets.dart';
 import 'package:shalom_flutter/shalom_flutter.dart';
 
@@ -51,8 +53,14 @@ extension type AlbumWidgetRef.fromInput(shalom_core.ObservedRefInput _inner) {
       fragmentName: fragmentName,
       entityKey: anchor,
       decoder: AlbumWidgetData.fromShalomValue,
+      jsonDecoder: AlbumWidgetData.fromCache,
     );
   }
+
+  /// Deletes the entity this ref points to from [cache].
+  Future<bool> deleteFrom(shalom_core.CacheProxy cache) => cache.delete(
+    anchor.contains(':') ? anchor.substring(anchor.indexOf(':') + 1) : anchor,
+  );
 
   Stream<shalom_core.GraphQLResponse<AlbumWidgetData>> observe(
     shalom_core.ShalomRuntimeClient client,
@@ -60,6 +68,7 @@ extension type AlbumWidgetRef.fromInput(shalom_core.ObservedRefInput _inner) {
     return client.subscribeToFragment<AlbumWidgetData>(
       ref: _inner,
       decoder: AlbumWidgetData.fromShalomValue,
+      jsonDecoder: AlbumWidgetData.fromCache,
     );
   }
 }
@@ -78,6 +87,7 @@ class AlbumWidget_gifs implements AlbumGif {
   static String G__typename = "Gif";
 
   /// class members
+
   final String id;
 
   final String title;
@@ -117,8 +127,11 @@ class AlbumWidget_gifs implements AlbumGif {
 
   static AlbumWidget_gifs fromJson(shalom_core.JsonObject data) {
     final String id$value = data['id'] as String;
+
     final String title$value = data['title'] as String;
+
     final String url$value = data['url'] as String;
+
     return AlbumWidget_gifs(id: id$value, title: title$value, url: url$value);
   }
 
@@ -171,6 +184,11 @@ final class AlbumWidgetData
   /// The normalized cache key for the entity identified by [id], e.g.
   /// `'Album:123'`.
   static String entityKey(String id) => 'Album:$id';
+
+  /// Deletes the entity identified by [id] from [cache].
+  static Future<bool> deleteFrom(shalom_core.CacheProxy cache, String id) {
+    return cache.delete(id);
+  }
 
   static AlbumWidgetData fromCache(shalom_core.JsonObject data) {
     final List<AlbumWidget_gifs> gifs$value = (data['gifs'] as List<dynamic>)
@@ -235,7 +253,8 @@ final class AlbumWidgetData
   });
 }
 
-abstract class $AlbumWidget extends StatelessWidget {
+abstract class $AlbumWidget extends StatelessWidget
+    with ShalomDataBuilders<AlbumWidgetData> {
   final AlbumWidgetRef ref;
   const $AlbumWidget({super.key, required this.ref});
 
@@ -245,12 +264,7 @@ abstract class $AlbumWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AlbumWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return AlbumWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -259,6 +273,7 @@ class AlbumWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<AlbumWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<AlbumWidgetData>? stateBuilder;
 
   const AlbumWidgetScope({
     super.key,
@@ -266,10 +281,33 @@ class AlbumWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const AlbumWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<AlbumWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<AlbumWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<AlbumWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

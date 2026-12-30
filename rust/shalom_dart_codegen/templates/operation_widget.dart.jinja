@@ -19,7 +19,7 @@ import '{{ operation_name }}.shalom.dart';
 import '{{ import_path }}';
 {% endfor -%}
 
-abstract class ${{ operation_name }} extends StatefulWidget {
+abstract class ${{ operation_name }} extends StatefulWidget with {{ 'ShalomConnectionBuilders' if connection else 'ShalomDataBuilders' }}<{{ operation_name }}Data> {
     static String operation$Name() => '{{ operation_name }}';
 
     final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -44,8 +44,12 @@ abstract class ${{ operation_name }} extends StatefulWidget {
 
 class _${{ operation_name }}State extends State<${{ operation_name }}>
     with ShalomObservingState<{{ operation_name }}Data, ${{ operation_name }}> {
+    {%- if op_variables_exist %}
+    // The variables that [_data] and [_error] were received for.
+    {{ operation_name }}Variables? _variables$;
+    {%- endif %}
     {{ operation_name }}Data? _data;
-    Object? _error;{% if connection %}
+    shalom_core.GraphQLFailure? _error;{% if connection %}
     shalom_core.ShalomRuntimeClient? _client$;
     bool _loadingNextPage$ = false;
     Object? _nextPageError$;
@@ -121,22 +125,27 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
                 case shalom_core.GraphQLData(data: final data):
                     _data = data;
                     _error = null;
-                case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-                    _error = response;
+                case final shalom_core.GraphQLFailure failure:
+                    {%- if op_variables_exist %}
+                    if (_variables$ != widget.variables) _data = null;
+                    {%- endif %}
+                    _error = failure;
             }
+            {%- if op_variables_exist %}
+            _variables$ = widget.variables;
+            {%- endif %}
         });
     }
 
     @override
-    Widget build(BuildContext context) {
-        if (_error != null) return widget.buildError(context, _error!);
-        if (_data == null) return widget.buildLoading(context);
-        return widget.buildData(context, _data!{% if connection %},
-            shalom_core.ConnectionPaging(
-                hasNextPage: _data!.{{ connection.field }}{{ "?" if connection.nullable }}.pageInfo{{ "?" if connection.page_info_nullable }}.hasNextPage == true,
-                isLoadingNextPage: _loadingNextPage$,
-                nextPageError: _nextPageError$,
-                loadNextPage: _loadNextPage$,
-            ){% endif %});
-    }
+    Widget build(BuildContext context) => widget.buildState(
+        context,
+        ShalomDataState.held(data: _data, failure: _error{% if op_variables_exist %}, fromPrevious: _variables$ != widget.variables{% endif %}),{% if connection %}
+        shalom_core.ConnectionPaging(
+            hasNextPage: _data?.{{ connection.field }}{{ "?" if connection.nullable }}.pageInfo{{ "?" if connection.page_info_nullable }}.hasNextPage == true,
+            isLoadingNextPage: _loadingNextPage$,
+            nextPageError: _nextPageError$,
+            loadNextPage: _loadNextPage$,
+        ),{% endif %}
+    );
 }
