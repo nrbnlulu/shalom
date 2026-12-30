@@ -338,13 +338,13 @@ impl Owner {
                     self.affected(&changed)
                 }
             }
+            "listKey" => json!(self.runtime.connection_list_key(&c.name, vars)?),
             // Null for an operation without a `@connection` field.
             "connection" => {
                 let op = self.runtime.operation_by_name(&c.name)?;
                 json!(op.connection.as_ref().map(|connection| json!({
                     "field": connection.field,
                     "after": connection.after_variable,
-                    "first": connection.first_variable,
                 })))
             }
             "document" => {

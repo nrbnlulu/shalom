@@ -142,7 +142,6 @@ fn the_directive_is_client_only_and_recorded_on_the_operation() {
     let connection = op.connection.as_ref().unwrap();
     assert_eq!(connection.field, "sites");
     assert_eq!(connection.after_variable, "after");
-    assert_eq!(connection.first_variable.as_deref(), Some("first"));
 
     f.registry
         .register_operation("query Plain { version }")
@@ -258,6 +257,14 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
         ),
         "cannot be used anywhere else in the operation",
     );
+    for helper in ["insertEdgeInto", "removeNodeFrom"] {
+        rejected(
+            format!(
+                "query Q($after: String) {{ {helper}: sites(first: 2, after: $after) @connection {body} }}"
+            ),
+            "is a method of its generated data class",
+        );
+    }
     rejected(
         format!(
             "query Q($before: String, $after: String) {{ sites(last: 2, before: $before, after: $after) @connection {body} }}"

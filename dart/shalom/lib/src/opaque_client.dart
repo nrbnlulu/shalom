@@ -483,7 +483,9 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? variables,
     required String id,
   }) {
-    final vars = _listVars(name, variables);
+    final list = _listVars(name, variables);
+    // A rollback replays the removal, after the caller may have reused its map.
+    final vars = list == null ? null : _copy(list);
     var removed = false;
     _record(
       () => removed = _cache.removeConnectionNode(name, id, variables: vars),
@@ -520,7 +522,10 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       throw ArgumentError.value(name, 'name', 'Not a @connection query');
     }
     final vars = _listVars(name, _requestVars(variables, jsonVariables));
-    final key = jsonEncode([name, vars]);
+    final key = jsonEncode([
+      name,
+      _cache.connectionListKey(name, variables: vars),
+    ]);
     return await (_nextPages[key] ??= _fetchNextPage(name, vars, connection)
         // A block body: returning the removed future would make it wait on itself.
         .whenComplete(() {
@@ -533,7 +538,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? vars,
     ConnectionField connection,
   ) async {
-    final (:field, :after, first: _) = connection;
+    final (:field, :after) = connection;
     final pageInfo = _cache.connectionPageInfo(name, variables: vars);
     final cursor = pageInfo?['endCursor'];
     if (cursor == null || pageInfo?['hasNextPage'] != true) {
@@ -548,14 +553,15 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
         code: 'CLIENT_CLOSED',
       ),
     ]);
-    final iterator = StreamIterator(
-      _link.request(request: _cache.requestFor(name, pageVars)),
-    );
-    Future<void> stop() => iterator.cancel();
+    StreamIterator<GraphQLResponse<GraphQLLinkPayload>>? iterator;
+    Future<void> stop() async => iterator?.cancel();
     _mutations.add(stop);
     final GraphQLResponse<JsonObject> response;
     try {
-      final received = await iterator.moveNext();
+      final replies = iterator = StreamIterator(
+        _link.request(request: _cache.requestFor(name, pageVars)),
+      );
+      final received = await replies.moveNext();
       if (!current()) return closed;
       if (!received) {
         return const LinkExceptionResponse([
@@ -565,13 +571,13 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
           ),
         ]);
       }
-      response = _response(iterator.current);
+      response = _response(replies.current);
     } catch (e) {
       return LinkExceptionResponse([e is Exception ? e : Exception('$e')]);
     } finally {
       _mutations.remove(stop);
       // A slow transport close must not hold up an already received reply.
-      iterator.cancel().ignore();
+      iterator?.cancel().ignore();
     }
     if (!current()) return closed;
     switch (response) {
@@ -740,16 +746,19 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
   }) async {
     final provided = _listVars(name, _vars(variables), strict: false);
     final vars = provided != null && provided.isNotEmpty ? provided : null;
-    // Every page size of a connection reads the same list.
-    final pageSize = _connection(name)?.first;
-    JsonObject? list(JsonObject? vars) =>
-        pageSize == null || vars == null || !vars.containsKey(pageSize)
-        ? vars
-        : ({...vars}..remove(pageSize));
+    // A connection's observers are matched by the list they read, which
+    // every page size shares.
+    String? list(JsonObject? vars) => _connection(name) == null
+        ? null
+        : _cache.connectionListKey(name, variables: vars);
+    final evictedList = vars == null ? null : list(vars);
     final sets = <String, JsonObject?>{jsonEncode(vars): vars};
     for (final observer in _observers.values.toList()) {
       if (observer.anchor != null || observer.name != name) continue;
-      if (vars != null && !_sameVars(list(vars)!, list(observer.variables))) {
+      if (vars != null &&
+          !(evictedList == null
+              ? _sameVars(vars, observer.variables)
+              : list(observer.variables) == evictedList)) {
         continue;
       }
       sets[jsonEncode(observer.variables)] = observer.variables;

@@ -805,8 +805,24 @@ fn validate_connection_fields(
             apollo_executable::Selection::FragmentSpread(_) => {}
         }
     }
+    if found.is_some() {
+        // The generated data class has these static methods next to a field
+        // for every root selection.
+        for selection in &op.selection_set.selections {
+            if let apollo_executable::Selection::Field(field) = selection {
+                let name = field.response_key().as_str();
+                anyhow::ensure!(
+                    !CONNECTION_HELPERS.contains(&name),
+                    "a @connection query cannot select a root field named `{name}`, \
+                     which is a method of its generated data class; use another alias"
+                );
+            }
+        }
+    }
     Ok(found)
 }
+
+const CONNECTION_HELPERS: [&str; 2] = ["insertEdgeInto", "removeNodeFrom"];
 
 fn value_uses(value: &apollo_executable::Value, variable: &str) -> usize {
     match value {
@@ -959,7 +975,6 @@ fn validate_connection_field(
     Ok(OperationConnection {
         field: name.to_string(),
         after_variable: after,
-        first_variable: argument_variable(field, "first"),
         nullable: !field.ty().is_non_null(),
         page_info_nullable: !page_info.ty().is_non_null(),
     })

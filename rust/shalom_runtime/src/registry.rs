@@ -301,6 +301,17 @@ impl CacheRegistry {
         }
     }
 
+    /// The cache key of the list that `variables` select. Variables that only
+    /// page through a list do not change it.
+    pub fn connection_list_key(
+        &self,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+    ) -> anyhow::Result<String> {
+        let (selection, _) = self.connection_selection(name)?;
+        Ok(selection_cache_key(&selection, variables))
+    }
+
     /// The stored `pageInfo` of a query's connection. `None` until a first
     /// page is loaded.
     pub fn connection_page_info<'c, S: crate::json_value::ShalomCacheValue>(

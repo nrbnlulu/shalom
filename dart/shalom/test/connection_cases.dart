@@ -44,9 +44,32 @@ GraphQLResponse<GraphQLLinkPayload> _sitesPage(
   ),
 );
 
+/// Throws instead of returning a stream while [failure] is set.
+class _ThrowingLink extends _ControlledLink {
+  Exception? failure;
+
+  @override
+  Stream<GraphQLResponse<GraphQLLinkPayload>> request({
+    required Request request,
+    HeadersType? headers,
+  }) {
+    if (failure case final failure?) throw failure;
+    return super.request(request: request, headers: headers);
+  }
+}
+
+class _Optimistic implements MutationInterface {
+  @override
+  String operation$Name() => 'Version';
+  @override
+  JsonObject toJson() => {'version': 'optimistic'};
+  @override
+  ShalomJsonValue toShalomValue() => shalomJsonValue(toJson());
+}
+
 /// One observed `Sites` list driven through a [_ControlledLink].
 class _Sites {
-  final link = _ControlledLink();
+  final link = _ThrowingLink();
   late final ShalomRuntimeClient client;
   final lists = <List<String>>[];
   final responses = <GraphQLResponse<_TestData>>[];
@@ -62,7 +85,10 @@ class _Sites {
     client.registerOperation(document: _sitesQuery);
   }
 
-  void observe({Duration? autoRefetch}) {
+  void observe({
+    Duration? autoRefetch,
+    RetryDelay retryDelay = const RetryDelay.inherit(),
+  }) {
     final sub = client
         .request<_TestData>(
           name: 'Sites',
@@ -70,6 +96,7 @@ class _Sites {
           decoder: _tdJson,
           jsonDecoder: _TestData.new,
           autoRefetch: autoRefetch,
+          retryDelay: retryDelay,
         )
         .listen((response) {
           responses.add(response);
@@ -261,6 +288,190 @@ void connectionCases() {
       expect(sites.lists.last, ['0', '1', '2', '3', '4', '5', '6']);
     },
   );
+
+  for (final (what, failure) in <(String, GraphQLResponse<GraphQLLinkPayload>)>[
+    (
+      'a GraphQL error',
+      const GraphQLError<GraphQLLinkPayload>(
+        errors: [
+          {'message': 'boom'},
+        ],
+      ),
+    ),
+    (
+      'a link exception',
+      const LinkExceptionResponse<GraphQLLinkPayload>([
+        ShalomTransportException(message: 'offline', code: 'NETWORK'),
+      ]),
+    ),
+  ]) {
+    test('polling goes on after $what and keeps the loaded pages', () async {
+      final sites = _Sites();
+      sites.observe(
+        autoRefetch: const Duration(milliseconds: 5),
+        retryDelay: const RetryDelay.disabled(),
+      );
+      await sites.respondTo(
+        page: false,
+        response: _sitesPage(['1', '2'], hasNext: true),
+      );
+      final loaded = sites.nextPage();
+      await sites.respondTo(
+        page: true,
+        response: _sitesPage(['3', '4'], hasNext: true),
+      );
+      expect(_loaded(await loaded), isTrue);
+      final delivered = sites.responses.length;
+
+      await sites.respondTo(page: false, response: failure);
+      expect(sites.responses, hasLength(delivered + 1));
+      expect(sites.responses.last, isNot(isA<GraphQLData<_TestData>>()));
+
+      // The next poll asks for the first page only. Its answer is what was
+      // there before, and every loaded page is delivered again.
+      final request = await sites.respondTo(
+        page: false,
+        response: _sitesPage(['1', '2'], hasNext: true),
+      );
+      expect(request.variables, {'filter': 'a', 'first': 2});
+      expect(sites.responses, hasLength(delivered + 2));
+      expect(sites.lists.last, ['1', '2', '3', '4']);
+      expect(
+        sites.link.calls.where((call) => call.variables.containsKey('after')),
+        hasLength(1),
+      );
+    });
+  }
+
+  test('a removal is replayed with the variables it was given', () async {
+    final sites = _Sites();
+    sites.client.registerOperation(document: 'query Version { version }');
+    for (final filter in ['a', 'b']) {
+      await sites.client.writeJsonOperation(
+        name: 'Sites',
+        variables: {'filter': filter, 'first': 2},
+        data: {
+          'sites': {
+            'totalCount': 1,
+            'pageInfo': {'hasNextPage': false, 'endCursor': 'c1'},
+            'edges': [_siteEdge('1')],
+          },
+        },
+      );
+    }
+    Future<int> listed(String filter) async =>
+        (await sites.client.readJsonOperation(
+          name: 'Sites',
+          variables: {'filter': filter, 'first': 2},
+        ))!['sites']['edges'].length;
+
+    final write = await sites.client.writeOptimistic(
+      name: 'Version',
+      data: _Optimistic(),
+    );
+    final variables = <String, dynamic>{'filter': 'a', 'first': 2};
+    expect(
+      sites.client.removeConnectionNode(
+        name: 'Sites',
+        variables: variables,
+        id: '1',
+      ),
+      isTrue,
+    );
+    variables['filter'] = 'b';
+    await sites.client.rollbackOptimistic(write);
+    expect(await listed('a'), 0);
+    expect(await listed('b'), 1);
+  });
+
+  test('next-page calls for one list share a request', () async {
+    final sites = _Sites();
+    sites.observe();
+    await sites.respond(0, _sitesPage(['1', '2'], hasNext: true));
+    // The page size and the order of the variables are not part of the list.
+    final calls = [
+      for (final variables in <JsonObject>[
+        {'filter': 'a', 'first': 2},
+        {'first': 3, 'filter': 'a'},
+      ])
+        sites.client.fetchNextPage(name: 'Sites', jsonVariables: variables),
+    ];
+    await sites.respond(1, _sitesPage(['3', '4'], hasNext: false));
+    for (final call in calls) {
+      expect(_loaded(await call), isTrue);
+    }
+    expect(sites.link.calls, hasLength(2));
+  });
+
+  test('a link that throws on a next page gives a link exception', () async {
+    final sites = _Sites();
+    sites.observe();
+    await sites.respond(0, _sitesPage(['1', '2'], hasNext: true));
+    sites.link.failure = const ShalomTransportException(
+      message: 'offline',
+      code: 'NETWORK',
+    );
+    expect(await sites.nextPage(), isA<LinkExceptionResponse<bool>>());
+    sites.link.failure = null;
+    final retried = sites.nextPage();
+    await sites.respond(1, _sitesPage(['3', '4'], hasNext: false));
+    expect(_loaded(await retried), isTrue);
+  });
+
+  test('a variable that also filters is part of the list identity', () async {
+    final link = _ControlledLink();
+    final client = ShalomRuntimeClient.create(
+      schemaSdl: _connectionSchema.replaceFirst(
+        'sites(filter: String,',
+        'sites(filter: Int,',
+      ),
+      link: link,
+      config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+    );
+    addTearDown(client.dispose);
+    client.registerOperation(
+      document: r"""
+query Sized($size: Int!, $after: String) {
+  sites(filter: $size, first: $size, after: $after) @connection {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { cursor node { id name } }
+  }
+}
+""",
+    );
+    for (final size in [2, 3]) {
+      final sub = client
+          .request<_TestData>(
+            name: 'Sized',
+            jsonVariables: {'size': size},
+            decoder: _tdJson,
+          )
+          .listen((_) {});
+      addTearDown(sub.cancel);
+      await link.waitForCalls(size - 1);
+      link.streams.last.add(_sitesPage(['$size'], hasNext: false));
+      await link.streams.last.close();
+      await pumpEventQueue();
+    }
+    expect(
+      await client.evictOperation(
+        name: 'Sized',
+        variables: shalomJsonValue({'size': 2}),
+      ),
+      isTrue,
+    );
+    await link.waitForCalls(3);
+    await pumpEventQueue();
+    // Only the list of size 2 is dropped and requested again.
+    expect(link.calls.skip(2).map((call) => call.variables), [
+      {'size': 2},
+    ]);
+    expect(
+      await client.readJsonOperation(name: 'Sized', variables: {'size': 3}),
+      isNotNull,
+    );
+  });
 
   test('invalidating refetches one request for every loaded page', () async {
     final sites = _Sites();

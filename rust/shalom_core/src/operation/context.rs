@@ -163,8 +163,6 @@ pub struct OperationConnection {
     pub field: String,
     /// Operation variable bound to the field's `after` argument.
     pub after_variable: String,
-    /// Operation variable bound to the field's `first` argument, if any.
-    pub first_variable: Option<String>,
     /// Whether the connection field itself can be null.
     pub nullable: bool,
     /// Whether its `pageInfo` can be null.

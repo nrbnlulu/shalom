@@ -512,8 +512,17 @@ final class _OpaqueCache implements OpaqueCacheApi {
           : (
               field: result['field'] as String,
               after: result['after'] as String,
-              first: result['first'] as String?,
             );
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  String connectionListKey(String name, {JsonObject? variables}) {
+    _enter();
+    try {
+      return _command('listKey', name: name, vars: variables) as String;
     } finally {
       _busy = false;
     }
