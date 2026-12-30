@@ -1,0 +1,1764 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="GraphQL codegen for Dart and Flutter">
+      
+      
+      
+      
+        <link rel="prev" href="../custom-scalars/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.ico">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Benchmarks - Shalom</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=JetBrains+Mono:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"JetBrains Mono";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../styles/terminal.css">
+    
+      <link rel="stylesheet" href="../styles/benchmarks.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#benchmarks" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Shalom" class="md-header__button md-logo" aria-label="Shalom" data-md-component="logo">
+      
+  <img src="../assets/shalom_logo.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Shalom
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Benchmarks
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="green"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/nrbnlulu/shalom" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nrbnlulu/shalom
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Shalom" class="md-nav__button md-logo" aria-label="Shalom" data-md-component="logo">
+      
+  <img src="../assets/shalom_logo.png" alt="logo">
+
+    </a>
+    Shalom
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/nrbnlulu/shalom" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nrbnlulu/shalom
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../normalized-cache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Normalized Cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../custom-scalars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom Scalars
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#opaque-only-callbacks-versus-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opaque-only callbacks versus #184
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#single-item-delta-versus-readmergewrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-item delta versus read/merge/write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generated-list-observers-196" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated list observers (#196)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connection-pagination-versus-one-query-per-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection pagination versus one query per page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connection pagination versus one query per page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#requests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#delivery-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delivery time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#retained-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retained cache
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Method
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dart-client-ci-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dart client CI measurements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ferry-comparison-in-flutter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ferry comparison in Flutter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Ferry comparison in Flutter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cache-writes-and-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache writes and reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#watchers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#opaque-only-callbacks-versus-184" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opaque-only callbacks versus #184
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#single-item-delta-versus-readmergewrite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single-item delta versus read/merge/write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generated-list-observers-196" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated list observers (#196)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connection-pagination-versus-one-query-per-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection pagination versus one query per page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connection pagination versus one query per page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#requests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#delivery-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Delivery time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#retained-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retained cache
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Method
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dart-client-ci-measurements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dart client CI measurements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ferry-comparison-in-flutter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ferry comparison in Flutter
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Ferry comparison in Flutter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cache-writes-and-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache writes and reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#watchers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="benchmarks">Benchmarks<a class="headerlink" href="#benchmarks" title="Permanent link">&para;</a></h1>
+<h2 id="opaque-only-callbacks-versus-184">Opaque-only callbacks versus #184<a class="headerlink" href="#opaque-only-callbacks-versus-184" title="Permanent link">&para;</a></h2>
+<p><a href="https://github.com/nrbnlulu/shalom/pull/187">#187</a> removed the FRB codec
+cache and uses FFI on native and Dart–JS/Wasm interop in browsers.
+The comparison baseline (#184, <code>83aa632</code>) uses opaque batches on native
+with <code>--batch</code> and the old FRB/serde cache on web. No 50 ms batching or
+dataloader was enabled on either revision.</p>
+<p>Median time from a changed write to the last of ten watchers. Each chart
+starts at zero and uses its own linear scale. Percentages show the change
+from #184 to #187, calculated before rounding the displayed times.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">#187 · Opaque-only</span>
+  <span class="benchmark-baseline">#184 · Baseline</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 200">
+    <figcaption><strong>Native AOT</strong><small>0–200 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+3.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 11.51"><span class="benchmark-label">#187: </span>11.51</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 11.15"><span class="benchmark-label">#184: </span>11.15</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−9.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 173.96"><span class="benchmark-label">#187: </span>173.96</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 192.47"><span class="benchmark-label">#184: </span>192.47</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 2500">
+    <figcaption><strong>Chromium</strong><small>dart2js + Rust Wasm · 0–2,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−68.4%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 50.00"><span class="benchmark-label">#187: </span>50.00</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 158.40"><span class="benchmark-label">#184: </span>158.40</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−75.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 491.55"><span class="benchmark-label">#187: </span>491.55</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2030.45"><span class="benchmark-label">#184: </span>2,030.45</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>Both checkouts built from source with the same stock Dart 3.15.0-118.1.beta,
+release Rust, Linux x64 / Core Ultra 7 255HX, CPUs 0–7. Four fresh processes
+per arm, alternating order. Each write changes the first title in a full
+nested response; every watcher must receive that revision exactly once.
+Native: three warm-ups and ten measured updates per size. Chromium 159:
+three warm-ups and five measured updates per size, same browser benchmark
+source copied into both checkouts. Values are medians of process medians;
+compare within a platform, not across the two different compilers/harnesses.
+At 10,000 items, native p95 longest timer gap was 107.96 ms on #184 and
+94.76 ms on #187 (median of four run-level p95s). No browser timer probe was
+included. These are cache-delivery times, not UI frame times or app input latency.
+The T5HOB burst replay has not been run on this revision.</p>
+<p>From the repository root, build and run the native benchmark:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-j<span class="w"> </span><span class="m">2</span><span class="w"> </span>-p<span class="w"> </span>shalom_ffi
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nv">lib</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$PWD</span><span class="s2">/target/release/libshalom_ffi.so&quot;</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">cd</span><span class="w"> </span>dart/shalom
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>dart<span class="w"> </span>pub<span class="w"> </span>get
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>dart<span class="w"> </span>compile<span class="w"> </span>aot-snapshot<span class="w"> </span>benchmark/opaque_batch.dart<span class="w"> </span>-o<span class="w"> </span>/tmp/cache.aot
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nv">BENCH_ITEMS</span><span class="o">=</span><span class="m">10000</span><span class="w"> </span><span class="nv">BENCH_WATCHERS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="nv">BENCH_SAMPLES</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span>dartaotruntime<span class="w"> </span>/tmp/cache.aot<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$lib</span><span class="s2">&quot;</span><span class="w">  </span><span class="c1"># append --batch on #184 only</span>
+</span></code></pre></div>
+<p>For the browser benchmark, build the matching Wasm module with
+<code>task build:web OUTPUT=dart/shalom/benchmark/pkg</code>, then run
+<code>dart test -p chrome benchmark/browser_delivery.dart</code> from <code>dart/shalom</code>.
+The <a href="https://github.com/nrbnlulu/shalom/blob/main/benchmarks/codspeed/opaque_only_comparison.jsonl">raw samples</a>
+include backend selection, per-update delivery times and native timer gaps.</p>
+<h2 id="single-item-delta-versus-readmergewrite">Single-item delta versus read/merge/write<a class="headerlink" href="#single-item-delta-versus-readmergewrite" title="Permanent link">&para;</a></h2>
+<p>Using the native AOT fixture above, append <code>rewrite</code> or <code>delta</code> to the
+<code>dartaotruntime</code> command. Both update the first item's title and wait for the
+last of ten watchers. <code>rewrite</code> reads the cached list, finds the ID, and
+writes the full response; <code>delta</code> passes just the changed item. Both paths
+projected the full watched list in the original measurement.</p>
+<p>On one Linux x64 run with 10,000 items and ten measured updates after three
+warm-ups, median delivery was <strong>214 ms</strong> for read/merge/write and <strong>81 ms</strong>
+for the delta. These timings include observer delivery and exclude transport.</p>
+<h2 id="generated-list-observers-196">Generated list observers (#196)<a class="headerlink" href="#generated-list-observers-196" title="Permanent link">&para;</a></h2>
+<p>Linux x64, i7-12700KF, Dart 3.13.2 native AOT, release Rust. One process
+per revision, four warm-ups and 40 measured updates per configuration.
+The generated <code>Alerts</code> query selects an ID, text, a <code>Point</code> custom scalar
+and a nested union. Each upsert changes text on one of five distributed
+IDs. Identical replays between samples must stay silent. All observers
+share a projection and have independent generated decoders.</p>
+<p><strong>Write only</strong>, no watches, p50/p95 microseconds:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Rows</th>
+<th style="text-align: right;">#193 (<code>89c64f5</code>)</th>
+<th style="text-align: right;">#197 (<code>8969d8d</code>)</th>
+<th style="text-align: right;">Sparse delivery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">12/18</td>
+<td style="text-align: right;">25/28</td>
+<td style="text-align: right;">26/30</td>
+</tr>
+<tr>
+<td style="text-align: right;">3,000</td>
+<td style="text-align: right;">12/14</td>
+<td style="text-align: right;">12/16</td>
+<td style="text-align: right;">13/17</td>
+</tr>
+<tr>
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">25/43</td>
+<td style="text-align: right;">26/50</td>
+<td style="text-align: right;">22/39</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Upsert through last listener</strong>, p50/p95 microseconds. The final two
+columns split the new path at the synchronous return from upsert. The
+synchronous portion includes projection and bridge work. Percentiles are
+computed separately and need not add up.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Rows</th>
+<th style="text-align: right;">Watches</th>
+<th style="text-align: right;">#193</th>
+<th style="text-align: right;">#197</th>
+<th style="text-align: right;">Sparse delivery</th>
+<th style="text-align: right;">Sync</th>
+<th style="text-align: right;">After return</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">600/937</td>
+<td style="text-align: right;">332/541</td>
+<td style="text-align: right;">34/70</td>
+<td style="text-align: right;">30/58</td>
+<td style="text-align: right;">6/15</td>
+</tr>
+<tr>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">917/1084</td>
+<td style="text-align: right;">655/748</td>
+<td style="text-align: right;">48/57</td>
+<td style="text-align: right;">21/27</td>
+<td style="text-align: right;">27/31</td>
+</tr>
+<tr>
+<td style="text-align: right;">3,000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">16938/17957</td>
+<td style="text-align: right;">8135/8932</td>
+<td style="text-align: right;">70/85</td>
+<td style="text-align: right;">57/72</td>
+<td style="text-align: right;">14/17</td>
+</tr>
+<tr>
+<td style="text-align: right;">3,000</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">28644/31448</td>
+<td style="text-align: right;">19866/23400</td>
+<td style="text-align: right;">78/113</td>
+<td style="text-align: right;">25/32</td>
+<td style="text-align: right;">53/81</td>
+</tr>
+<tr>
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">77263/88785</td>
+<td style="text-align: right;">42351/46418</td>
+<td style="text-align: right;">46/76</td>
+<td style="text-align: right;">36/62</td>
+<td style="text-align: right;">12/13</td>
+</tr>
+<tr>
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">111226/123846</td>
+<td style="text-align: right;">87250/101274</td>
+<td style="text-align: right;">146/175</td>
+<td style="text-align: right;">39/66</td>
+<td style="text-align: right;">108/124</td>
+</tr>
+</tbody>
+</table>
+<p>At 10,000 rows and ten listeners, a separate instrumented run counted
+the following for the first measured update (index zero). Byte counts
+sum command, packed input, control reply, key and literal buffers. The
+bridge passes Dart handles, so bytes alone miss most of the work. Slot
+writes count <code>_set</code> callbacks. Container allocations count <code>_list</code> and
+<code>_object</code> callbacks only; generated row counts use one scalar decode per
+row. These are partial allocation counts, excluding VM and Rust internals.</p>
+<table>
+<thead>
+<tr>
+<th>Revision</th>
+<th style="text-align: right;">Rows projected</th>
+<th style="text-align: right;">Buffer bytes</th>
+<th style="text-align: right;">Slot writes</th>
+<th style="text-align: right;">Bridge lists + maps</th>
+<th style="text-align: right;">Generated rows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>#193</td>
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">287</td>
+<td style="text-align: right;">150,002</td>
+<td style="text-align: right;">40,003</td>
+<td style="text-align: right;">100,000</td>
+</tr>
+<tr>
+<td>#197</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">281</td>
+<td style="text-align: right;">10,016</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">100,000</td>
+</tr>
+<tr>
+<td>Sparse delivery</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">300</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">10</td>
+</tr>
+</tbody>
+</table>
+<p>The reverse dependency index costs memory and setup time. Structural
+changes rebuild it: the single 10,000-row append control took 70.6 ms
+with one listener versus 45.0 ms on #197, and 71.0 ms with ten versus
+87.1 ms. Only the appended row decoded per listener. The sparse path
+requires a complete single root list of concrete identified objects and
+stable dependencies. Other shapes use full reads. The ID lookup still
+scans the list; Dart copies the directory of 64-row pages and touched
+pages. These measurements exclude network, rendering and Android input.</p>
+<p>Regenerate the query before compiling the benchmark, from the repo root:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-j2<span class="w"> </span>-p<span class="w"> </span>shalom_ffi
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nv">lib</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$PWD</span><span class="s2">/target/release/libshalom_ffi.so&quot;</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nv">CARGO_BUILD_JOBS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-j2<span class="w"> </span>-p<span class="w"> </span>shalom_dart_codegen<span class="w"> </span>--test<span class="w"> </span>usecases_test<span class="w"> </span>test_updateable_dart<span class="w"> </span>--<span class="w"> </span>--test-threads<span class="o">=</span><span class="m">2</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="nb">cd</span><span class="w"> </span>rust/shalom_dart_codegen/dart_tests
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nv">bench_parent</span><span class="o">=</span><span class="si">${</span><span class="nv">TMPDIR</span><span class="k">:-</span><span class="si">${</span><span class="nv">XDG_CACHE_HOME</span><span class="k">:-</span><span class="nv">$HOME</span><span class="p">/.cache</span><span class="si">}}</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench_parent</span><span class="s2">&quot;</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="nv">bench_dir</span><span class="o">=</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench_parent</span><span class="s2">/shalom-bench.XXXXXX&quot;</span><span class="k">)</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>dart<span class="w"> </span>compile<span class="w"> </span>exe<span class="w"> </span>test/updateable/benchmark.dart<span class="w"> </span>-o<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench_dir</span><span class="s2">/alerts-bench&quot;</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="s2">&quot;</span><span class="nv">$bench_dir</span><span class="s2">/alerts-bench&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$lib</span><span class="s2">&quot;</span><span class="w"> </span><span class="m">40</span>
+</span></code></pre></div>
+<h2 id="connection-pagination-versus-one-query-per-page">Connection pagination versus one query per page<a class="headerlink" href="#connection-pagination-versus-one-query-per-page" title="Permanent link">&para;</a></h2>
+<p>Before <code>@connection</code>, a paginated Relay connection had to be shown with one
+registered query per loaded page, each with its own observer and its own
+<code>after</code> variable, and the app joined the page lists. This compares that with a
+single <a href="../normalized-cache/#paginated-lists-relay-connections"><code>@connection</code></a>
+query at 1, 5, 10 and 20 loaded pages of 50 rows. Both arms use the same
+selection (seven fields and a nested owner per row), the same client, and the
+same in-memory server with keyset cursors. Both arms were built from one
+revision that includes #197, #198 and #199, without a worker isolate.</p>
+<h3 id="requests">Requests<a class="headerlink" href="#requests" title="Permanent link">&para;</a></h3>
+<p>Counted at the link.</p>
+<table>
+<thead>
+<tr>
+<th>Loaded pages</th>
+<th></th>
+<th style="text-align: right;">1</th>
+<th style="text-align: right;">5</th>
+<th style="text-align: right;">10</th>
+<th style="text-align: right;">20</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Requests in 24 polling intervals</td>
+<td>per page</td>
+<td style="text-align: right;">23–24</td>
+<td style="text-align: right;">112–117</td>
+<td style="text-align: right;">225–231</td>
+<td style="text-align: right;">461–463</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">22–23</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;">22–23</td>
+</tr>
+<tr>
+<td>Further requests after a poll finds one new row</td>
+<td>per page</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">19</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Requests to show a created row</td>
+<td>per page</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">39</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Requests to drop a deleted row</td>
+<td>per page</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">39</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p>The polling row is measured with real timers and nothing changing, as the
+range over the four processes. Each page of the per-page arm has its own
+timer, so it sends one request per loaded page in every interval: 20 times as
+many at 20 pages. The other three rows were identical in every process.</p>
+<p>The further requests are the cursor cascade. One new row moves the end cursor
+of every page, so each following page becomes a different query and is fetched
+again, one after another. A created or deleted row costs the per-page arm an
+invalidation of every page plus that cascade, because edges have no <code>id</code> to
+edit them by. The <code>@connection</code> arm inserts or removes the edge in the cache.</p>
+<h3 id="delivery-time">Delivery time<a class="headerlink" href="#delivery-time" title="Permanent link">&para;</a></h3>
+<p>Median milliseconds until the list watcher holds the expected list. The server
+answers from memory, so network time is excluded: on a real connection every
+request in the table above adds a round trip.</p>
+<table>
+<thead>
+<tr>
+<th>Loaded pages</th>
+<th></th>
+<th style="text-align: right;">1</th>
+<th style="text-align: right;">5</th>
+<th style="text-align: right;">10</th>
+<th style="text-align: right;">20</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Next page response to grown list</td>
+<td>per page</td>
+<td style="text-align: right;">1.14</td>
+<td style="text-align: right;">1.17</td>
+<td style="text-align: right;">1.23</td>
+<td style="text-align: right;">1.32</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">1.12</td>
+<td style="text-align: right;"><strong>1.85</strong></td>
+<td style="text-align: right;"><strong>2.83</strong></td>
+<td style="text-align: right;"><strong>4.80</strong></td>
+</tr>
+<tr>
+<td>One field of one row changes</td>
+<td>per page</td>
+<td style="text-align: right;">0.51</td>
+<td style="text-align: right;">0.51</td>
+<td style="text-align: right;">0.54</td>
+<td style="text-align: right;">0.57</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: right;"><strong>0.92</strong></td>
+<td style="text-align: right;"><strong>1.80</strong></td>
+<td style="text-align: right;"><strong>3.69</strong></td>
+</tr>
+<tr>
+<td>Polling cycle, nothing new</td>
+<td>per page</td>
+<td style="text-align: right;">0.72</td>
+<td style="text-align: right;">3.46</td>
+<td style="text-align: right;">7.10</td>
+<td style="text-align: right;">14.38</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0.73</td>
+<td style="text-align: right;">0.81</td>
+<td style="text-align: right;">0.94</td>
+<td style="text-align: right;">1.15</td>
+</tr>
+<tr>
+<td>Polling cycle, one new row on top</td>
+<td>per page</td>
+<td style="text-align: right;">1.23</td>
+<td style="text-align: right;">9.67</td>
+<td style="text-align: right;">20.55</td>
+<td style="text-align: right;">42.92</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0.93</td>
+<td style="text-align: right;">1.68</td>
+<td style="text-align: right;">2.68</td>
+<td style="text-align: right;">4.63</td>
+</tr>
+<tr>
+<td>Created row shown</td>
+<td>per page</td>
+<td style="text-align: right;">1.34</td>
+<td style="text-align: right;">11.77</td>
+<td style="text-align: right;">25.73</td>
+<td style="text-align: right;">55.45</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0.23</td>
+<td style="text-align: right;">0.93</td>
+<td style="text-align: right;">1.83</td>
+<td style="text-align: right;">3.67</td>
+</tr>
+<tr>
+<td>Deleted row dropped</td>
+<td>per page</td>
+<td style="text-align: right;">1.32</td>
+<td style="text-align: right;">13.89</td>
+<td style="text-align: right;">30.49</td>
+<td style="text-align: right;">66.13</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">0.89</td>
+<td style="text-align: right;">1.82</td>
+<td style="text-align: right;">3.67</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Where <code>@connection</code> is slower</strong> (bold): loading a page, and changing one
+row, from five pages up. At 20 pages they take 4.8 ms and 3.7 ms, against
+1.3 ms and 0.6 ms for the per-page arm (3.6 and 6.5 times as long). Both still
+grow with the number of loaded rows. A watched read reuses every node whose
+records did not change, but the connection, its 1,000 edge objects and the
+frozen snapshot of the list are built again for each delivery, while the
+per-page arm only handles the 50-row page that changed. The sparse delivery
+of #199 does not apply: it covers a root field that is a list of identified
+objects, and a connection's list holds edges inside an object. The per-page
+arm here joins its pages by concatenating them and nothing more.</p>
+<p>Everything that involves a refetch is faster with <code>@connection</code> from five
+pages up, by 77–94%, before counting the avoided round trips. At one page
+loading and polling take the same time in both arms. <code>@connection</code> is ahead
+on created and deleted rows, which it writes to the cache instead of
+refetching, and on a one-row change, where it reuses the other 49 nodes.</p>
+<h3 id="retained-cache">Retained cache<a class="headerlink" href="#retained-cache" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Loaded pages</th>
+<th></th>
+<th style="text-align: right;">1</th>
+<th style="text-align: right;">5</th>
+<th style="text-align: right;">10</th>
+<th style="text-align: right;">20</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Observers</td>
+<td>per page</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">20</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr>
+<td>Watched cache keys</td>
+<td>per page</td>
+<td style="text-align: right;">708</td>
+<td style="text-align: right;">3,540</td>
+<td style="text-align: right;">7,080</td>
+<td style="text-align: right;">14,160</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">708</td>
+<td style="text-align: right;">3,058</td>
+<td style="text-align: right;">5,808</td>
+<td style="text-align: right;">11,308</td>
+</tr>
+<tr>
+<td>Cache records</td>
+<td>both</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">351</td>
+<td style="text-align: right;">601</td>
+<td style="text-align: right;">1,101</td>
+</tr>
+<tr>
+<td><code>ROOT_QUERY</code> as JSON (bytes)</td>
+<td>per page</td>
+<td style="text-align: right;">5,265</td>
+<td style="text-align: right;">26,724</td>
+<td style="text-align: right;">53,674</td>
+<td style="text-align: right;">107,596</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">5,245</td>
+<td style="text-align: right;">25,747</td>
+<td style="text-align: right;">51,497</td>
+<td style="text-align: right;">103,000</td>
+</tr>
+<tr>
+<td>Retained Dart handles</td>
+<td>per page</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">80</td>
+</tr>
+<tr>
+<td></td>
+<td><code>@connection</code></td>
+<td style="text-align: right;">54</td>
+<td style="text-align: right;">270</td>
+<td style="text-align: right;">540</td>
+<td style="text-align: right;">1,080</td>
+</tr>
+</tbody>
+</table>
+<p>The cache itself is about the same size: the rows are the same entities either
+way, and the one merged list is 4% smaller as JSON than the 20 page objects.
+One observer watches 20% fewer keys than 20 observers do. The <code>@connection</code>
+arm retains one more Dart handle per loaded row: the built node that the
+watch keeps for reuse. Process RSS was not measured.</p>
+<h3 id="method">Method<a class="headerlink" href="#method" title="Permanent link">&para;</a></h3>
+<p>Linux x64, Intel Core i7-12700KF pinned to CPUs 0–7, release Rust 1.97.0,
+Dart 3.15.0-118.1.beta AOT. Four fresh processes per arm, alternating arm
+order. In each process and at each depth: two warm-ups, then nine measured
+samples, each on a new client. Times are medians of the four process medians;
+the widest spread between process medians was 8.1%. Other work was running on
+the machine. A second full run gave medians within 7% of these and the same
+counts. The
+<a href="https://github.com/nrbnlulu/shalom/blob/main/benchmarks/connection_pagination.jsonl">raw samples</a>
+hold every sample in microseconds and the counts of each process.</p>
+<p>Each sample loads its pages through the link, then measures in this order:
+the last page (the clock starts when its response is handed to the client),
+an unchanged poll, a one-field change written by another operation, a poll
+after the server gained a row, a created row, and a deleted row. A poll is
+written to the cache directly, one response per query that a timer would
+refetch, so that its time does not depend on how the timers line up; the
+requests that real timers send are counted separately. After each step the
+harness checks that the delivered list equals the server's rows in order.
+The per-page arm publishes a list only when every requested page has data,
+which is what an app has to do to avoid showing a partial list. The browser
+and the worker isolate were not measured.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--release<span class="w"> </span>-j<span class="w"> </span><span class="m">2</span><span class="w"> </span>-p<span class="w"> </span>shalom_ffi
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nv">lib</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$PWD</span><span class="s2">/target/release/libshalom_ffi.so&quot;</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">cd</span><span class="w"> </span>dart/shalom
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>dart<span class="w"> </span>pub<span class="w"> </span>get
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nv">out</span><span class="o">=</span>&lt;directory<span class="w"> </span>outside<span class="w"> </span>the<span class="w"> </span>repository&gt;
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>dart<span class="w"> </span>compile<span class="w"> </span>aot-snapshot<span class="w"> </span>benchmark/connection_per_page.dart<span class="w"> </span>-o<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$out</span><span class="s2">/per_page.aot&quot;</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>dart<span class="w"> </span>compile<span class="w"> </span>aot-snapshot<span class="w"> </span>benchmark/connection_merged.dart<span class="w"> </span>-o<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$out</span><span class="s2">/merged.aot&quot;</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>taskset<span class="w"> </span>-c<span class="w"> </span><span class="m">0</span>-7<span class="w"> </span>dartaotruntime<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$out</span><span class="s2">/per_page.aot&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$lib</span><span class="s2">&quot;</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>taskset<span class="w"> </span>-c<span class="w"> </span><span class="m">0</span>-7<span class="w"> </span>dartaotruntime<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$out</span><span class="s2">/merged.aot&quot;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$lib</span><span class="s2">&quot;</span>
+</span></code></pre></div>
+<p><code>BENCH_DEPTHS</code> (default <code>1,5,10,20</code>), <code>BENCH_SAMPLES</code> (9) and <code>BENCH_WARMUPS</code>
+(2) change the workload. Each process prints one JSON record.</p>
+<h2 id="dart-client-ci-measurements">Dart client CI measurements<a class="headerlink" href="#dart-client-ci-measurements" title="Permanent link">&para;</a></h2>
+<p>The <strong>Dart client</strong> CodSpeed job separately measures full writes and single-item
+upserts through delivery to the last of ten watchers at 1,000 and 10,000 items.
+Both use a JSON wrapper; the generated decoder benchmark above measures typed
+object reuse. The CI job
+compiles Shalom and the Dart fixture ahead of time, starts a client per size,
+warms it with three writes, then measures ten more. The Python CodSpeed
+fixture times a command and acknowledgment over a pipe to the warm Dart
+process; each watcher must receive the new revision exactly once. Build time,
+client startup, registration, and teardown are excluded.</p>
+<p>The Actions step summary also reports the Dart-side median delivery time and
+the p95 of the longest gap seen by a 1 ms isolate timer during each write.
+These two diagnostics come from Dart itself. They are separate from the
+CodSpeed walltime measurement, which includes the pipe round trip. The Rust
+CPU simulation job continues to measure normalization and reads in isolation.</p>
+<h2 id="ferry-comparison-in-flutter">Ferry comparison in Flutter<a class="headerlink" href="#ferry-comparison-in-flutter" title="Permanent link">&para;</a></h2>
+<p>The <a href="https://github.com/nrbnlulu/shalom/tree/main/benchmarks/ferry_comparison">Flutter harness</a>
+compares Shalom's default native opaque cache after
+<a href="https://github.com/nrbnlulu/shalom/pull/187">#187</a> (<code>b18aa80</code>) with
+<a href="https://github.com/gql-dart/ferry">Ferry</a> (<code>ferry_cache</code> 0.10.1) using its
+default in-memory store and normalization policies. Both run the same query
+against the same Dart maps: a list of items with scalars, a string list and a
+nested owner. This measures the cache APIs; it excludes network, JSON
+parsing, generated models, and widget rebuilds. Compare the results within
+this Flutter release run.</p>
+<h3 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Flutter 3.47.9 / Dart 3.13.7 in Linux x64 release mode (AOT), with release
+  Rust 1.90.0 on an Intel Core Ultra 7 255HX, pinned to CPUs 0–7.</li>
+<li>Four fresh processes per backend for the read/write suite and for each
+  watcher count, alternating backend order. Timings are medians of process
+  medians. <a href="https://github.com/nrbnlulu/shalom/blob/main/benchmarks/ferry_comparison/flutter_linux_release.jsonl">Raw samples</a>
+  give timings in microseconds and RSS deltas in bytes.</li>
+<li>For each cache read/write case: 11 measured samples after three warm-ups
+  at 1,000 and 4,000 items; three samples after one warm-up at 10,000 items.
+  Empty writes use a fresh cache per sample. Identical writes reuse the
+  populated cache; reads repeat the same query. Shalom's periodic eviction
+  is deferred throughout the benchmark so the read/write cases can run
+  without subscribers.</li>
+</ul>
+<h3 id="cache-writes-and-reads">Cache writes and reads<a class="headerlink" href="#cache-writes-and-reads" title="Permanent link">&para;</a></h3>
+<p>Shorter bars mean less time. Each chart has its own scale. Percentages show
+how much lower (−) or higher (+) Shalom's result was relative to Ferry,
+calculated before rounding the displayed values.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 5000">
+    <figcaption><strong>Empty-cache write</strong><small>0–5,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−74.1%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 10.82"><span class="benchmark-label">Shalom: </span>10.82</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 41.70"><span class="benchmark-label">Ferry: </span>41.70</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change">−93.9%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 33.64"><span class="benchmark-label">Shalom: </span>33.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 553.70"><span class="benchmark-label">Ferry: </span>553.70</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−98.0%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 91.83"><span class="benchmark-label">Shalom: </span>91.83</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 4533.48"><span class="benchmark-label">Ferry: </span>4,533.48</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 15000">
+    <figcaption><strong>Identical-data write</strong><small>0–15,000 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change">−88.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 9.94"><span class="benchmark-label">Shalom: </span>9.94</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 83.96"><span class="benchmark-label">Ferry: </span>83.96</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change">−96.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 43.26"><span class="benchmark-label">Shalom: </span>43.26</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1355.89"><span class="benchmark-label">Ferry: </span>1,355.89</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change">−99.1%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 122.64"><span class="benchmark-label">Shalom: </span>122.64</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 13214.14"><span class="benchmark-label">Ferry: </span>13,214.14</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 100">
+    <figcaption><strong>Populated-cache read</strong><small>0–100 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>1,000 items <span class="benchmark-change benchmark-change--higher">+296.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.04"><span class="benchmark-label">Shalom: </span>8.04</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 2.03"><span class="benchmark-label">Ferry: </span>2.03</dd>
+      </div>
+      <div>
+        <dt>4,000 items <span class="benchmark-change benchmark-change--higher">+161.9%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 28.66"><span class="benchmark-label">Shalom: </span>28.66</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 10.94"><span class="benchmark-label">Ferry: </span>10.94</dd>
+      </div>
+      <div>
+        <dt>10,000 items <span class="benchmark-change benchmark-change--higher">+170.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 85.97"><span class="benchmark-label">Shalom: </span>85.97</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.77"><span class="benchmark-label">Ferry: </span>31.77</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>Shalom wrote faster at every size. At 10,000 items, it took about 92 ms to
+populate an empty cache versus 4.53 s for Ferry. Ferry read faster at every
+size, taking about 32 ms at 10,000 items versus 86 ms for Shalom.</p>
+<h3 id="watchers">Watchers<a class="headerlink" href="#watchers" title="Permanent link">&para;</a></h3>
+<p>All watchers subscribe to the same already-cached 200-item query. Subscribe
+time ends when every watcher has received its initial result. The harness
+then waits 200 ms for Ferry's store listeners to attach. Each measured
+write supplies the full payload with a new title on the first item; timing
+ends when the write has completed and every watcher has received that
+title. The changed-write median uses seven samples after three warm-ups.</p>
+<div class="benchmark-key">
+  <span class="benchmark-current">Shalom</span>
+  <span class="benchmark-baseline">Ferry</span>
+</div>
+<div class="benchmark-charts">
+  <figure class="benchmark-chart" style="--benchmark-max: 500">
+    <figcaption><strong>Initial subscription</strong><small>0–500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−93.4%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.09"><span class="benchmark-label">Shalom: </span>2.09</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 31.70"><span class="benchmark-label">Ferry: </span>31.70</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−98.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 2.72"><span class="benchmark-label">Shalom: </span>2.72</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 234.70"><span class="benchmark-label">Ferry: </span>234.70</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.2%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.74"><span class="benchmark-label">Shalom: </span>3.74</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 477.86"><span class="benchmark-label">Ferry: </span>477.86</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 1500">
+    <figcaption><strong>Write to last watcher</strong><small>0–1,500 ms</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−95.7%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.31"><span class="benchmark-label">Shalom: </span>3.31</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 76.53"><span class="benchmark-label">Ferry: </span>76.53</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−99.3%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 3.33"><span class="benchmark-label">Shalom: </span>3.33</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 449.49"><span class="benchmark-label">Ferry: </span>449.49</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.7%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 4.39"><span class="benchmark-label">Shalom: </span>4.39</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1291.49"><span class="benchmark-label">Ferry: </span>1,291.49</dd>
+      </div>
+    </dl>
+  </figure>
+  <figure class="benchmark-chart" style="--benchmark-max: 4000">
+    <figcaption><strong>Process RSS growth</strong><small>0–4,000 MiB</small></figcaption>
+    <dl>
+      <div>
+        <dt>10 watchers <span class="benchmark-change">−98.3%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 462.9"><span class="benchmark-label">Ferry: </span>462.9</dd>
+      </div>
+      <div>
+        <dt>50 watchers <span class="benchmark-change">−99.6%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 7.8"><span class="benchmark-label">Shalom: </span>7.8</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 1999.0"><span class="benchmark-label">Ferry: </span>1,999.0</dd>
+      </div>
+      <div>
+        <dt>100 watchers <span class="benchmark-change">−99.8%</span></dt>
+        <dd class="benchmark-current" style="--benchmark-value: 8.0"><span class="benchmark-label">Shalom: </span>8.0</dd>
+        <dd class="benchmark-baseline" style="--benchmark-value: 3919.8"><span class="benchmark-label">Ferry: </span>3,919.8</dd>
+      </div>
+    </dl>
+  </figure>
+</div>
+
+<p>RSS growth is the change in process RSS from before subscribing to after the
+measured writes. Both points include the populated cache. This measurement
+includes Flutter, the Dart and Rust heaps, and allocator behavior; it does not
+isolate retained cache size.</p>
+<h3 id="reproducing">Reproducing<a class="headerlink" href="#reproducing" title="Permanent link">&para;</a></h3>
+<p>From <code>benchmarks/ferry_comparison</code>, with the Flutter Linux desktop toolchain
+and a desktop display session:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">runner</span><span class="o">=</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>flutter<span class="w"> </span>create<span class="w"> </span>--platforms<span class="o">=</span>linux<span class="w"> </span>--project-name<span class="w"> </span>ferry_comparison<span class="w"> </span>--no-pub<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$runner</span><span class="s2">&quot;</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>cp<span class="w"> </span>-R<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$runner</span><span class="s2">/linux&quot;</span><span class="w"> </span>.
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>flutter<span class="w"> </span>pub<span class="w"> </span>get<span class="w"> </span>--enforce-lockfile
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="nv">CARGO_BUILD_JOBS</span><span class="o">=</span><span class="m">2</span><span class="w"> </span>flutter<span class="w"> </span>build<span class="w"> </span>linux<span class="w"> </span>--release<span class="w"> </span>--no-pub
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="nv">bench</span><span class="o">=</span>build/linux/x64/release/bundle/ferry_comparison
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>ferry<span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>shalom<span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>ferry<span class="w"> </span><span class="nv">BENCH_SIZES</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="nv">BENCH_BACKEND</span><span class="o">=</span>shalom<span class="w"> </span><span class="nv">BENCH_SIZES</span><span class="o">=</span><span class="s1">&#39;&#39;</span><span class="w"> </span><span class="nv">BENCH_SUBS</span><span class="o">=</span><span class="m">10</span><span class="w"> </span><span class="s2">&quot;</span><span class="nv">$bench</span><span class="s2">&quot;</span>
+</span></code></pre></div>
+<p>The native asset hook builds and bundles Shalom. Each process prints one
+JSON record. <code>BENCH_SIZES</code> defaults to <code>1000,4000,10000</code> and <code>BENCH_SUBS</code> to
+<code>10,50,100</code>; an empty value skips that suite. To reproduce the aggregation,
+repeat each pair four times with alternating backend order, running each
+watcher count in its own pair. Use <code>taskset -c 0-7</code> before the executable to
+match the reported CPU affinity.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../custom-scalars/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Custom Scalars">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Custom Scalars
+              </div>
+            </div>
+          </a>
+        
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+        <script src="../scripts/cursor.js"></script>
+      
+    
+  </body>
+</html>
