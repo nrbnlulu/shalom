@@ -148,6 +148,7 @@ final class HasFavoriteToyFragData$Dog extends HasFavoriteToyFragData {
         HasFavoriteToyFrag_favoriteToy.fromJson(
           data['favoriteToy'] as shalom_core.JsonObject,
         );
+
     return HasFavoriteToyFragData$Dog(favoriteToy: favoriteToy$value);
   }
 
@@ -180,6 +181,7 @@ class HasFavoriteToyFrag_favoriteToy implements ToyFrag {
   static String G__typename = "Toy";
 
   /// class members
+
   final String id;
 
   final String label;
@@ -214,7 +216,9 @@ class HasFavoriteToyFrag_favoriteToy implements ToyFrag {
 
   static HasFavoriteToyFrag_favoriteToy fromJson(shalom_core.JsonObject data) {
     final String id$value = data['id'] as String;
+
     final String label$value = data['label'] as String;
+
     return HasFavoriteToyFrag_favoriteToy(id: id$value, label: label$value);
   }
 
@@ -229,7 +233,8 @@ class HasFavoriteToyFrag_favoriteToy implements ToyFrag {
   }
 }
 
-abstract class $HasFavoriteToyFrag extends StatelessWidget {
+abstract class $HasFavoriteToyFrag extends StatelessWidget
+    with ShalomDataBuilders<HasFavoriteToyFragData> {
   final HasFavoriteToyFragRef ref;
   const $HasFavoriteToyFrag({super.key, required this.ref});
 
@@ -239,12 +244,7 @@ abstract class $HasFavoriteToyFrag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return HasFavoriteToyFragScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return HasFavoriteToyFragScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -253,6 +253,7 @@ class HasFavoriteToyFragScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<HasFavoriteToyFragData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<HasFavoriteToyFragData>? stateBuilder;
 
   const HasFavoriteToyFragScope({
     super.key,
@@ -260,10 +261,33 @@ class HasFavoriteToyFragScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const HasFavoriteToyFragScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<HasFavoriteToyFragData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<HasFavoriteToyFragData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<HasFavoriteToyFragData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

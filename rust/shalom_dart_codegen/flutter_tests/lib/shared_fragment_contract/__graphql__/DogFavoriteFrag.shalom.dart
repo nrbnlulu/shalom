@@ -178,7 +178,8 @@ final class DogFavoriteFragData
   });
 }
 
-abstract class $DogFavoriteFrag extends StatelessWidget {
+abstract class $DogFavoriteFrag extends StatelessWidget
+    with ShalomDataBuilders<DogFavoriteFragData> {
   final DogFavoriteFragRef ref;
   const $DogFavoriteFrag({super.key, required this.ref});
 
@@ -188,12 +189,7 @@ abstract class $DogFavoriteFrag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DogFavoriteFragScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return DogFavoriteFragScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -202,6 +198,7 @@ class DogFavoriteFragScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<DogFavoriteFragData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<DogFavoriteFragData>? stateBuilder;
 
   const DogFavoriteFragScope({
     super.key,
@@ -209,10 +206,33 @@ class DogFavoriteFragScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const DogFavoriteFragScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<DogFavoriteFragData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<DogFavoriteFragData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<DogFavoriteFragData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

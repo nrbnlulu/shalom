@@ -148,7 +148,9 @@ final class AnimalWidgetData$Cat extends AnimalWidgetData {
 
   static AnimalWidgetData$Cat fromJson(shalom_core.JsonObject data) {
     final String color$value = data['color'] as String;
+
     final String id$value = data['id'] as String;
+
     return AnimalWidgetData$Cat(color: color$value, id: id$value);
   }
 
@@ -210,7 +212,9 @@ final class AnimalWidgetData$Dog extends AnimalWidgetData {
 
   static AnimalWidgetData$Dog fromJson(shalom_core.JsonObject data) {
     final String breed$value = data['breed'] as String;
+
     final String id$value = data['id'] as String;
+
     return AnimalWidgetData$Dog(breed: breed$value, id: id$value);
   }
 
@@ -238,7 +242,8 @@ final class AnimalWidgetData$Unknown extends AnimalWidgetData {
   shalom_core.ShalomJsonValue toShalomValue() => throw UnimplementedError();
 }
 
-abstract class $AnimalWidget extends StatelessWidget {
+abstract class $AnimalWidget extends StatelessWidget
+    with ShalomDataBuilders<AnimalWidgetData> {
   final AnimalWidgetRef ref;
   const $AnimalWidget({super.key, required this.ref});
 
@@ -248,12 +253,7 @@ abstract class $AnimalWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimalWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return AnimalWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -262,6 +262,7 @@ class AnimalWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<AnimalWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<AnimalWidgetData>? stateBuilder;
 
   const AnimalWidgetScope({
     super.key,
@@ -269,10 +270,33 @@ class AnimalWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const AnimalWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<AnimalWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<AnimalWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<AnimalWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

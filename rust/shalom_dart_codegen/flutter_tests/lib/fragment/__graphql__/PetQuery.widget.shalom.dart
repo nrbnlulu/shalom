@@ -9,7 +9,8 @@ import 'package:shalom_flutter/shalom_flutter.dart';
 import 'PetQuery.shalom.dart';
 import 'PetWidget.shalom.dart';
 
-abstract class $PetQuery extends StatefulWidget {
+abstract class $PetQuery extends StatefulWidget
+    with ShalomDataBuilders<PetQueryData> {
   static String operation$Name() => 'PetQuery';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -29,29 +30,6 @@ abstract class $PetQuery extends StatefulWidget {
   Widget buildError(BuildContext context, Object error);
   Widget buildData(BuildContext context, PetQueryData data);
 
-  /// Chooses what to build. Without an override it builds what this widget
-  /// built before this member existed: [buildError] when [error] is set,
-  /// [buildLoading] when there is no [data], [buildData] otherwise.
-  ///
-  /// [data] is the last data received. It stays set when a later request
-  /// for the same variables fails. [error] is the last failure, a
-  /// `GraphQLError` or a `LinkExceptionResponse`. The next data clears it.
-  ///
-  /// [fromPreviousVariables] is true after `variables` changed, until the
-  /// new variables answer: [data] and [error] were then received for other
-  /// variables. When it is false they belong to the current variables. If
-  /// the new variables fail, the previous data is dropped: [data] is null.
-  Widget buildState(
-    BuildContext context, {
-    required PetQueryData? data,
-    required Object? error,
-    required bool fromPreviousVariables,
-  }) {
-    if (error != null) return buildError(context, error);
-    if (data == null) return buildLoading(context);
-    return buildData(context, data);
-  }
-
   @override
   State<$PetQuery> createState() => _$PetQueryState();
 }
@@ -61,7 +39,7 @@ class _$PetQueryState extends State<$PetQuery>
   // The variables that [_data] and [_error] were received for.
   PetQueryVariables? _variables$;
   PetQueryData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -101,9 +79,9 @@ class _$PetQueryState extends State<$PetQuery>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
+        case final shalom_core.GraphQLFailure failure:
           if (_variables$ != widget.variables) _data = null;
-          _error = response;
+          _error = failure;
       }
       _variables$ = widget.variables;
     });
@@ -112,9 +90,10 @@ class _$PetQueryState extends State<$PetQuery>
   @override
   Widget build(BuildContext context) => widget.buildState(
     context,
-    data: _data,
-    error: _error,
-    fromPreviousVariables:
-        (_data != null || _error != null) && _variables$ != widget.variables,
+    ShalomDataState.held(
+      data: _data,
+      failure: _error,
+      fromPrevious: _variables$ != widget.variables,
+    ),
   );
 }

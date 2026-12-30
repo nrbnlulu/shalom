@@ -135,7 +135,8 @@ final class PetWidgetData implements PetWidget, shalom_core.FragmentInterface {
   });
 }
 
-abstract class $PetWidget extends StatelessWidget {
+abstract class $PetWidget extends StatelessWidget
+    with ShalomDataBuilders<PetWidgetData> {
   final PetWidgetRef ref;
   const $PetWidget({super.key, required this.ref});
 
@@ -145,12 +146,7 @@ abstract class $PetWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PetWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return PetWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -159,6 +155,7 @@ class PetWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<PetWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<PetWidgetData>? stateBuilder;
 
   const PetWidgetScope({
     super.key,
@@ -166,10 +163,33 @@ class PetWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const PetWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<PetWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<PetWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<PetWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

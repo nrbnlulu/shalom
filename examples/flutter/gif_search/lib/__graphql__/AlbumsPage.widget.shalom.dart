@@ -11,7 +11,8 @@ import 'AlbumsPage.shalom.dart';
 import 'AlbumGif.shalom.dart';
 import 'AlbumWidget.shalom.dart';
 
-abstract class $AlbumsPage extends StatefulWidget {
+abstract class $AlbumsPage extends StatefulWidget
+    with ShalomDataBuilders<AlbumsPageData> {
   static String operation$Name() => 'AlbumsPage';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -29,26 +30,6 @@ abstract class $AlbumsPage extends StatefulWidget {
   Widget buildError(BuildContext context, Object error);
   Widget buildData(BuildContext context, AlbumsPageData data);
 
-  /// Chooses what to build. Without an override it builds what this widget
-  /// built before this member existed: [buildError] when [error] is set,
-  /// [buildLoading] when there is no [data], [buildData] otherwise.
-  ///
-  /// [data] is the last data received. It stays set when a later request
-  /// for the same variables fails. [error] is the last failure, a
-  /// `GraphQLError` or a `LinkExceptionResponse`. The next data clears it.
-  ///
-  /// [fromPreviousVariables] is always false: this widget has no variables.
-  Widget buildState(
-    BuildContext context, {
-    required AlbumsPageData? data,
-    required Object? error,
-    required bool fromPreviousVariables,
-  }) {
-    if (error != null) return buildError(context, error);
-    if (data == null) return buildLoading(context);
-    return buildData(context, data);
-  }
-
   @override
   State<$AlbumsPage> createState() => _$AlbumsPageState();
 }
@@ -56,7 +37,7 @@ abstract class $AlbumsPage extends StatefulWidget {
 class _$AlbumsPageState extends State<$AlbumsPage>
     with ShalomObservingState<AlbumsPageData, $AlbumsPage> {
   AlbumsPageData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -93,8 +74,8 @@ class _$AlbumsPageState extends State<$AlbumsPage>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          _error = failure;
       }
     });
   }
@@ -102,8 +83,6 @@ class _$AlbumsPageState extends State<$AlbumsPage>
   @override
   Widget build(BuildContext context) => widget.buildState(
     context,
-    data: _data,
-    error: _error,
-    fromPreviousVariables: false,
+    ShalomDataState.held(data: _data, failure: _error),
   );
 }

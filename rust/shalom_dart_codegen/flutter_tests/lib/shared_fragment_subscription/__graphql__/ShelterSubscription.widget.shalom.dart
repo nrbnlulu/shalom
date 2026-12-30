@@ -9,7 +9,8 @@ import 'package:shalom_flutter/shalom_flutter.dart';
 import 'ShelterSubscription.shalom.dart';
 import 'DogFrag.shalom.dart';
 
-abstract class $ShelterSubscription extends StatefulWidget {
+abstract class $ShelterSubscription extends StatefulWidget
+    with ShalomDataBuilders<ShelterSubscriptionData> {
   static String operation$Name() => 'ShelterSubscription';
 
   final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -27,26 +28,6 @@ abstract class $ShelterSubscription extends StatefulWidget {
   Widget buildError(BuildContext context, Object error);
   Widget buildData(BuildContext context, ShelterSubscriptionData data);
 
-  /// Chooses what to build. Without an override it builds what this widget
-  /// built before this member existed: [buildError] when [error] is set,
-  /// [buildLoading] when there is no [data], [buildData] otherwise.
-  ///
-  /// [data] is the last data received. It stays set when a later request
-  /// for the same variables fails. [error] is the last failure, a
-  /// `GraphQLError` or a `LinkExceptionResponse`. The next data clears it.
-  ///
-  /// [fromPreviousVariables] is always false: this widget has no variables.
-  Widget buildState(
-    BuildContext context, {
-    required ShelterSubscriptionData? data,
-    required Object? error,
-    required bool fromPreviousVariables,
-  }) {
-    if (error != null) return buildError(context, error);
-    if (data == null) return buildLoading(context);
-    return buildData(context, data);
-  }
-
   @override
   State<$ShelterSubscription> createState() => _$ShelterSubscriptionState();
 }
@@ -54,7 +35,7 @@ abstract class $ShelterSubscription extends StatefulWidget {
 class _$ShelterSubscriptionState extends State<$ShelterSubscription>
     with ShalomObservingState<ShelterSubscriptionData, $ShelterSubscription> {
   ShelterSubscriptionData? _data;
-  Object? _error;
+  shalom_core.GraphQLFailure? _error;
 
   @override
   void reassemble() {
@@ -93,8 +74,8 @@ class _$ShelterSubscriptionState extends State<$ShelterSubscription>
         case shalom_core.GraphQLData(data: final data):
           _data = data;
           _error = null;
-        case shalom_core.GraphQLError() || shalom_core.LinkExceptionResponse():
-          _error = response;
+        case final shalom_core.GraphQLFailure failure:
+          _error = failure;
       }
     });
   }
@@ -102,8 +83,6 @@ class _$ShelterSubscriptionState extends State<$ShelterSubscription>
   @override
   Widget build(BuildContext context) => widget.buildState(
     context,
-    data: _data,
-    error: _error,
-    fromPreviousVariables: false,
+    ShalomDataState.held(data: _data, failure: _error),
   );
 }

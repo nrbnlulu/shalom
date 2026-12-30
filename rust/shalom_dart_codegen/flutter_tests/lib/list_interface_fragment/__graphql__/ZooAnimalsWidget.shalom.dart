@@ -167,7 +167,9 @@ final class ZooAnimalsWidget_animals__Cat extends ZooAnimalsWidget_animals {
 
   static ZooAnimalsWidget_animals__Cat fromJson(shalom_core.JsonObject data) {
     final String color$value = data['color'] as String;
+
     final String id$value = data['id'] as String;
+
     return ZooAnimalsWidget_animals__Cat(color: color$value, id: id$value);
   }
 
@@ -231,7 +233,9 @@ final class ZooAnimalsWidget_animals__Dog extends ZooAnimalsWidget_animals {
 
   static ZooAnimalsWidget_animals__Dog fromJson(shalom_core.JsonObject data) {
     final String breed$value = data['breed'] as String;
+
     final String id$value = data['id'] as String;
+
     return ZooAnimalsWidget_animals__Dog(breed: breed$value, id: id$value);
   }
 
@@ -347,7 +351,8 @@ final class ZooAnimalsWidgetData
   });
 }
 
-abstract class $ZooAnimalsWidget extends StatelessWidget {
+abstract class $ZooAnimalsWidget extends StatelessWidget
+    with ShalomDataBuilders<ZooAnimalsWidgetData> {
   final ZooAnimalsWidgetRef ref;
   const $ZooAnimalsWidget({super.key, required this.ref});
 
@@ -357,12 +362,7 @@ abstract class $ZooAnimalsWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ZooAnimalsWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return ZooAnimalsWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -371,6 +371,7 @@ class ZooAnimalsWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<ZooAnimalsWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<ZooAnimalsWidgetData>? stateBuilder;
 
   const ZooAnimalsWidgetScope({
     super.key,
@@ -378,10 +379,33 @@ class ZooAnimalsWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const ZooAnimalsWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<ZooAnimalsWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<ZooAnimalsWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<ZooAnimalsWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),

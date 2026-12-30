@@ -156,7 +156,9 @@ final class AnimalWithOwnerWidgetData$Cat extends AnimalWithOwnerWidgetData {
 
   static AnimalWithOwnerWidgetData$Cat fromJson(shalom_core.JsonObject data) {
     final String color$value = data['color'] as String;
+
     final String id$value = data['id'] as String;
+
     return AnimalWithOwnerWidgetData$Cat(color: color$value, id: id$value);
   }
 
@@ -242,12 +244,15 @@ final class AnimalWithOwnerWidgetData$Dog extends AnimalWithOwnerWidgetData {
 
   static AnimalWithOwnerWidgetData$Dog fromJson(shalom_core.JsonObject data) {
     final String breed$value = data['breed'] as String;
+
     final String id$value = data['id'] as String;
+
     final AnimalWithOwnerWidget__Dog_owner? owner$value = data['owner'] == null
         ? null
         : AnimalWithOwnerWidget__Dog_owner.fromJson(
             data['owner'] as shalom_core.JsonObject,
           );
+
     return AnimalWithOwnerWidgetData$Dog(
       breed: breed$value,
 
@@ -295,6 +300,7 @@ class AnimalWithOwnerWidget__Dog_owner {
   static String G__typename = "Owner";
 
   /// class members
+
   final String id;
 
   final String name;
@@ -331,7 +337,9 @@ class AnimalWithOwnerWidget__Dog_owner {
     shalom_core.JsonObject data,
   ) {
     final String id$value = data['id'] as String;
+
     final String name$value = data['name'] as String;
+
     return AnimalWithOwnerWidget__Dog_owner(id: id$value, name: name$value);
   }
 
@@ -346,7 +354,8 @@ class AnimalWithOwnerWidget__Dog_owner {
   }
 }
 
-abstract class $AnimalWithOwnerWidget extends StatelessWidget {
+abstract class $AnimalWithOwnerWidget extends StatelessWidget
+    with ShalomDataBuilders<AnimalWithOwnerWidgetData> {
   final AnimalWithOwnerWidgetRef ref;
   const $AnimalWithOwnerWidget({super.key, required this.ref});
 
@@ -356,12 +365,7 @@ abstract class $AnimalWithOwnerWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimalWithOwnerWidgetScope(
-      ref: ref,
-      loadingBuilder: buildLoading,
-      errorBuilder: buildError,
-      builder: buildData,
-    );
+    return AnimalWithOwnerWidgetScope.state(ref: ref, builder: buildState);
   }
 }
 
@@ -370,6 +374,7 @@ class AnimalWithOwnerWidgetScope extends StatelessWidget {
   final ShalomDataWidgetBuilder<AnimalWithOwnerWidgetData> builder;
   final WidgetBuilder? loadingBuilder;
   final ShalomErrorBuilder? errorBuilder;
+  final ShalomStateWidgetBuilder<AnimalWithOwnerWidgetData>? stateBuilder;
 
   const AnimalWithOwnerWidgetScope({
     super.key,
@@ -377,10 +382,33 @@ class AnimalWithOwnerWidgetScope extends StatelessWidget {
     required this.builder,
     this.loadingBuilder,
     this.errorBuilder,
-  });
+  }) : stateBuilder = null;
+
+  /// Builds every state with [builder]: loading, data, a failure with or
+  /// without data, and what was held for the previous [ref] while the new
+  /// one loads. The other three builders are then not called.
+  const AnimalWithOwnerWidgetScope.state({
+    super.key,
+    required this.ref,
+    required ShalomStateWidgetBuilder<AnimalWithOwnerWidgetData> builder,
+  }) : stateBuilder = builder,
+       builder = _unused$,
+       loadingBuilder = null,
+       errorBuilder = null;
+
+  static Widget _unused$(BuildContext context, Object? data) =>
+      const SizedBox.shrink();
 
   @override
   Widget build(BuildContext context) {
+    final stateBuilder = this.stateBuilder;
+    if (stateBuilder != null) {
+      return ShalomDataScope<AnimalWithOwnerWidgetData>.state(
+        identity: ref.toInput,
+        observe: (client) => ref.observe(client),
+        builder: stateBuilder,
+      );
+    }
     return ShalomDataScope<AnimalWithOwnerWidgetData>(
       identity: ref.toInput,
       observe: (client) => ref.observe(client),
