@@ -345,6 +345,7 @@ impl Owner {
                 json!(op.connection.as_ref().map(|connection| json!({
                     "field": connection.field,
                     "after": connection.after_variable,
+                    "first": connection.first_variable,
                 })))
             }
             "document" => {

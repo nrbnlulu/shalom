@@ -522,9 +522,14 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       throw ArgumentError.value(name, 'name', 'Not a @connection query');
     }
     final vars = _listVars(name, _requestVars(variables, jsonVariables));
+    // Calls that differ only in page size or in the order of their variables
+    // share a request. Any other variable can change what is selected.
     final key = jsonEncode([
       name,
-      _cache.connectionListKey(name, variables: vars),
+      _canonical({
+        for (final entry in (vars ?? const <String, dynamic>{}).entries)
+          if (entry.key != connection.first) entry.key: entry.value,
+      }),
     ]);
     return await (_nextPages[key] ??= _fetchNextPage(name, vars, connection)
         // A block body: returning the removed future would make it wait on itself.
@@ -538,7 +543,7 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     JsonObject? vars,
     ConnectionField connection,
   ) async {
-    final (:field, :after) = connection;
+    final (:field, :after, first: _) = connection;
     final pageInfo = _cache.connectionPageInfo(name, variables: vars);
     final cursor = pageInfo?['endCursor'];
     if (cursor == null || pageInfo?['hasNextPage'] != true) {
@@ -772,6 +777,15 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     });
     return evicted;
   }
+
+  static Object? _canonical(Object? value) => switch (value) {
+    Map() => {
+      for (final key in value.keys.cast<String>().toList()..sort())
+        key: _canonical(value[key]),
+    },
+    List() => [for (final item in value) _canonical(item)],
+    _ => value,
+  };
 
   bool _sameVars(JsonObject a, JsonObject? b) =>
       shalomJsonValue(a) == shalomJsonValue(b ?? const {});

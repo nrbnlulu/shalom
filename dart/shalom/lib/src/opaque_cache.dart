@@ -512,6 +512,7 @@ final class _OpaqueCache implements OpaqueCacheApi {
           : (
               field: result['field'] as String,
               after: result['after'] as String,
+              first: result['first'] as String?,
             );
     } finally {
       _busy = false;

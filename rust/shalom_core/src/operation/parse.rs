@@ -766,7 +766,7 @@ fn validate_connection_fields(
                     !selection_set_uses_connection(schema, &field.selection_set),
                     "{PLACEMENT}"
                 );
-                let connection = validate_connection_field(schema, field)?;
+                let mut connection = validate_connection_field(schema, field)?;
                 let after = connection.after_variable.as_str();
                 // Shalom sends this variable itself: absent for the first
                 // page, the stored end cursor for the next one.
@@ -778,16 +778,21 @@ fn validate_connection_fields(
                     }),
                     "@connection requires `${after}` to be nullable and to have no default value"
                 );
-                let in_operation_directives: usize = op
-                    .directives
-                    .iter()
-                    .flat_map(|directive| &directive.arguments)
-                    .map(|argument| value_uses(&argument.value, after))
-                    .sum();
+                let uses = |variable: &str| {
+                    let in_operation_directives: usize = op
+                        .directives
+                        .iter()
+                        .flat_map(|directive| &directive.arguments)
+                        .map(|argument| value_uses(&argument.value, variable))
+                        .sum();
+                    variable_uses(&op.selection_set, variable) + in_operation_directives
+                };
                 anyhow::ensure!(
-                    variable_uses(&op.selection_set, after) + in_operation_directives == 1,
+                    uses(after) == 1,
                     "@connection sets `${after}`, so it cannot be used anywhere else in the operation"
                 );
+                connection.first_variable =
+                    connection.first_variable.filter(|first| uses(first) == 1);
                 found = Some(connection);
             }
             apollo_executable::Selection::Field(field) => {
@@ -975,6 +980,7 @@ fn validate_connection_field(
     Ok(OperationConnection {
         field: name.to_string(),
         after_variable: after,
+        first_variable: argument_variable(field, "first"),
         nullable: !field.ty().is_non_null(),
         page_info_nullable: !page_info.ty().is_non_null(),
     })

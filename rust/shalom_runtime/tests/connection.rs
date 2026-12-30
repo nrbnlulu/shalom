@@ -142,6 +142,7 @@ fn the_directive_is_client_only_and_recorded_on_the_operation() {
     let connection = op.connection.as_ref().unwrap();
     assert_eq!(connection.field, "sites");
     assert_eq!(connection.after_variable, "after");
+    assert_eq!(connection.first_variable.as_deref(), Some("first"));
 
     f.registry
         .register_operation("query Plain { version }")

@@ -16,7 +16,7 @@ typedef NetworkDelivery = ({
 
 /// [field] is the response name of a query's `@connection` field. [after]
 /// and [first] are the variables bound to its pagination arguments.
-typedef ConnectionField = ({String field, String after});
+typedef ConnectionField = ({String field, String after, String? first});
 
 /// Operations performed on the isolate that owns the retained values.
 abstract interface class OpaqueCacheApi {

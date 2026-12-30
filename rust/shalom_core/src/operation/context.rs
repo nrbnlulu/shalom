@@ -163,6 +163,9 @@ pub struct OperationConnection {
     pub field: String,
     /// Operation variable bound to the field's `after` argument.
     pub after_variable: String,
+    /// The variable passed as `first`, when the operation uses it for nothing
+    /// else: it then only sets the size of a page.
+    pub first_variable: Option<String>,
     /// Whether the connection field itself can be null.
     pub nullable: bool,
     /// Whether its `pageInfo` can be null.

@@ -403,6 +403,56 @@ void connectionCases() {
     expect(sites.link.calls, hasLength(2));
   });
 
+  test(
+    'next-page calls that select other data do not share a request',
+    () async {
+      final link = _ControlledLink();
+      final client = ShalomRuntimeClient.create(
+        schemaSdl: _connectionSchema.replaceFirst(
+          'type Site { id: ID!, name: String! }',
+          'type Site { id: ID!, name: String!, label(lang: String!): String! }',
+        ),
+        link: link,
+        config: runtimeConfig(gcInterval: const Duration(hours: 1)),
+      );
+      addTearDown(client.dispose);
+      client.registerOperation(
+        document: r"""
+query Labeled($lang: String!, $first: Int!, $after: String) {
+  sites(first: $first, after: $after) @connection {
+    pageInfo { hasNextPage endCursor }
+    edges { node { id label(lang: $lang) } }
+  }
+}
+""",
+      );
+      await client.writeJsonOperation(
+        name: 'Labeled',
+        variables: {'lang': 'en', 'first': 1},
+        data: {
+          'sites': {
+            'pageInfo': {'hasNextPage': true, 'endCursor': 'c1'},
+            'edges': [
+              {
+                'node': {'id': '1', 'label': 'one'},
+              },
+            ],
+          },
+        },
+      );
+      for (final lang in ['en', 'he']) {
+        client
+            .fetchNextPage(
+              name: 'Labeled',
+              jsonVariables: {'lang': lang, 'first': 1},
+            )
+            .ignore();
+      }
+      await link.waitForCalls(2);
+      expect(link.calls.map((call) => call.variables['lang']), ['en', 'he']);
+    },
+  );
+
   test('a link that throws on a next page gives a link exception', () async {
     final sites = _Sites();
     sites.observe();
