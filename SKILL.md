@@ -109,12 +109,21 @@ class SitesList extends $SitesList {
   `SitesListObservable(variables: ...).fetchNextPage(client)`.
 - `paging.hasNextPage`, `paging.isLoadingNextPage` and `paging.nextPageError`
   drive the list footer. A failed next page keeps the loaded rows.
+- A `@connection` widget mixes in `ShalomConnectionBuilders<Data>` instead of
+  `ShalomDataBuilders<Data>`: `buildData(context, data, paging)` and
+  `buildState(context, state, paging)`. `state` is the same
+  `ShalomDataState<Data>` as on any widget, see
+  [Keeping Data When A Request Fails](#keeping-data-when-a-request-fails).
 - Do not mount one query widget per page for a `@connection` query.
-- A refetch (`autoRefetch`, invalidation) requests the first page only. New
+- A refetch (`autoRefetch`, a retry) requests the first page only. New
   rows appear on top and the loaded pages stay. If the page cannot be placed
   on the loaded list (a full page of new rows, or a loaded first-page row is
   gone) the list restarts from that page. Polling does not refresh rows on
-  later pages.
+  later pages. Polling goes on after a failed attempt, and the next
+  successful one delivers every loaded page again.
+- Invalidating (`invalidateOperations`, `evictOperation`) is different: it
+  drops the whole list of that filter and requests its first page. Later
+  pages have to be loaded again.
 - After a create or delete mutation prefer
   `await SitesListData.insertEdgeInto(cache, variables: ..., edge: ...)`,
   `await SitesListData.removeNodeFrom(cache, variables: ..., id: ...)` or
@@ -124,7 +133,8 @@ class SitesList extends $SitesList {
 - Requirements: one `@connection` per query, on a root field; `after` bound to
   a nullable variable; `edges { node { id ... } }` and
   `pageInfo { hasNextPage endCursor }` selected directly; `node` a concrete
-  object type with a non-null `id`. Forward pagination only.
+  object type with a non-null `id`. Forward pagination only. No root field
+  named `insertEdgeInto` or `removeNodeFrom`.
 
 For network errors and GraphQL errors, handle all response variants:
 
@@ -227,6 +237,48 @@ String message(GraphQLFailure failure) => switch (failure) {
 - `buildState` only chooses what to build. Whether a failed request is sent again is decided by `retryDelay` and `autoRefetch` — see [Retry And Auto-Refetch](#retry-and-auto-refetch).
 - Changing `executionPolicy`, `retryDelay` or `autoRefetch` restarts the request with the same variables, so nothing is wrapped in `ShalomLoadingWithPrevious`. A widget without variables never gets that case. For a `@Fragment` widget the ref plays the role of the variables, and a failure is the deletion of its entity.
 - An error that is not a response, such as data that cannot be decoded, is a stream error. It never becomes a state: the widget keeps what it showed.
+
+On a `@connection` widget `buildState` has a third argument, the paging. Keep
+the pages on screen when a refresh fails:
+
+```dart
+@override
+Widget buildState(
+  BuildContext context,
+  ShalomDataState<SitesListData> state,
+  ConnectionPaging paging,
+) => switch (state) {
+  ShalomFailedWithData(:final data) => Column(
+    children: [
+      const Text('Refresh failed'),
+      Expanded(child: buildData(context, data, paging)),
+    ],
+  ),
+  _ => super.buildState(context, state, paging),
+};
+```
+
+While new variables load, the rows are those of the previous ones:
+`paging.hasNextPage` is false and `paging.loadNextPage()` does nothing. The two
+and three argument forms of `buildState` are not interchangeable. A mixin that
+overrides it for both kinds of widget declares the paging as optional:
+
+```dart
+mixin class AppWidgetMixin {
+  Widget buildState(
+    BuildContext context,
+    ShalomDataState<Object?> state, [
+    ConnectionPaging? paging,
+  ]) {
+    final Object widget = this;
+    if (widget is ShalomConnectionBuilders<Object?>) {
+      return widget.buildDefaultState(context, state, paging!);
+    }
+    widget as ShalomDataBuilders<Object?>;
+    return widget.buildDefaultState(context, state);
+  }
+}
+```
 
 In a mixin shared by many widgets, override it once. A generic mixin with an `on` clause can call `super`, and its type argument is inferred where it is applied:
 

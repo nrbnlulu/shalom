@@ -15,6 +15,9 @@ import 'package:shalom/shalom.dart' show ConnectionPaging, GraphQLFailure;
 ///   changed and the new ones have not answered. It wraps what was held for
 ///   the previous ones.
 ///
+/// A `@connection` query widget builds through [ShalomConnectionBuilders],
+/// whose `buildState` also receives the paging.
+///
 /// A widget calls `buildState` with [ShalomLoaded], [ShalomFailed] or
 /// [ShalomFailedWithData] only for the variables it observes now. What was
 /// received for other variables arrives inside [ShalomLoadingWithPrevious].
