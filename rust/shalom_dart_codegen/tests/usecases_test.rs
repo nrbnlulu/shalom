@@ -155,6 +155,11 @@ fn test_updateable_dart() {
     run_dart_tests_for_usecase("updateable");
 }
 
+#[test]
+fn test_connection_dart() {
+    run_dart_tests_for_usecase("connection");
+}
+
 // -------------------------------------------------------------------------
 // Flutter tests
 // -------------------------------------------------------------------------
@@ -222,6 +227,11 @@ fn test_flutter_unwrap_fragment() {
 #[test]
 fn test_flutter_mutation_invalidation() {
     common::run_flutter_tests("mutation_invalidation_test.dart");
+}
+
+#[test]
+fn test_flutter_connection_widget() {
+    common::run_flutter_tests("connection_widget_test.dart");
 }
 
 #[test]

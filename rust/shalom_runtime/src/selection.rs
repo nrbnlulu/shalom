@@ -206,21 +206,30 @@ pub fn field_cache_key(
     args: &[FieldArgument],
     vars: Option<&Map<String, Value>>,
 ) -> String {
-    if args.is_empty() {
-        return field_name.to_string();
-    }
+    cache_key(field_name, "", args.iter(), vars)
+}
+
+fn cache_key<'a>(
+    field_name: &str,
+    marker: &str,
+    args: impl Iterator<Item = &'a FieldArgument>,
+    vars: Option<&Map<String, Value>>,
+) -> String {
     let mut sorted_args: Vec<(String, Value)> = args
-        .iter()
         .map(|arg| (arg.name.clone(), arg_value_to_json(&arg.value, vars)))
         .collect();
+    if sorted_args.is_empty() {
+        return format!("{field_name}{marker}");
+    }
     sorted_args.sort_by(|a, b| a.0.cmp(&b.0));
     let obj: serde_json::Map<String, Value> = sorted_args
         .into_iter()
         .map(|(k, v)| (k, sort_json_value(v)))
         .collect();
     format!(
-        "{}({})",
+        "{}{}({})",
         field_name,
+        marker,
         serde_json::to_string(&obj).expect("args to json")
     )
 }
@@ -232,6 +241,53 @@ pub fn field_path_segment(
     vars: Option<&Map<String, Value>>,
 ) -> String {
     field_cache_key(field_name, args, vars)
+}
+
+/// `@` cannot appear in a GraphQL name, so a connection never shares a key
+/// with the same field selected without `@connection`.
+const CONNECTION_MARKER: &str = "@connection";
+const PAGINATION_ARGUMENTS: [&str; 4] = ["first", "after", "last", "before"];
+
+/// Cache key and path segment of a selected field. A `@connection` field is
+/// identified by its non-pagination arguments, so all its pages share one
+/// entry: `fieldName@connection({"filter":...})`.
+pub fn selection_cache_key(
+    selection: &FieldSelection,
+    vars: Option<&Map<String, Value>>,
+) -> String {
+    let name = selection.schema_field_name();
+    if selection.connection {
+        cache_key(
+            name,
+            CONNECTION_MARKER,
+            selection
+                .arguments
+                .iter()
+                .filter(|arg| !PAGINATION_ARGUMENTS.contains(&arg.name.as_str())),
+            vars,
+        )
+    } else {
+        field_cache_key(name, &selection.arguments, vars)
+    }
+}
+
+pub fn is_connection_key(key: &str) -> bool {
+    key.split('(')
+        .next()
+        .is_some_and(|name| name.ends_with(CONNECTION_MARKER))
+}
+
+/// The resolved value of one argument, `Null` when it is not passed.
+pub(crate) fn argument_json(
+    selection: &FieldSelection,
+    name: &str,
+    vars: Option<&Map<String, Value>>,
+) -> Value {
+    selection
+        .arguments
+        .iter()
+        .find(|arg| arg.name == name)
+        .map_or(Value::Null, |arg| arg_value_to_json(&arg.value, vars))
 }
 
 fn arg_value_to_json(arg_value: &ArgumentValue, vars: Option<&Map<String, Value>>) -> Value {

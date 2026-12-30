@@ -160,6 +160,140 @@ dart compile exe test/updateable/benchmark.dart -o "$bench_dir/alerts-bench"
 "$bench_dir/alerts-bench" "$lib" 40
 ```
 
+## Connection pagination versus one query per page
+
+Before `@connection`, a paginated Relay connection had to be shown with one
+registered query per loaded page, each with its own observer and its own
+`after` variable, and the app joined the page lists. This compares that with a
+single [`@connection`](normalized-cache.md#paginated-lists-relay-connections)
+query at 1, 5, 10 and 20 loaded pages of 50 rows. Both arms use the same
+selection (seven fields and a nested owner per row), the same client, and the
+same in-memory server with keyset cursors. Both arms were built from one
+revision that includes #197, #198 and #199, without a worker isolate.
+
+### Requests
+
+Counted at the link.
+
+| Loaded pages | | 1 | 5 | 10 | 20 |
+|---|---|---:|---:|---:|---:|
+| Requests in 24 polling intervals | per page | 23–24 | 112–117 | 225–231 | 461–463 |
+| | `@connection` | 23 | 22–23 | 22 | 22–23 |
+| Further requests after a poll finds one new row | per page | 0 | 4 | 9 | 19 |
+| | `@connection` | 0 | 0 | 0 | 0 |
+| Requests to show a created row | per page | 1 | 9 | 19 | 39 |
+| | `@connection` | 0 | 0 | 0 | 0 |
+| Requests to drop a deleted row | per page | 1 | 9 | 19 | 39 |
+| | `@connection` | 0 | 0 | 0 | 0 |
+
+The polling row is measured with real timers and nothing changing, as the
+range over the four processes. Each page of the per-page arm has its own
+timer, so it sends one request per loaded page in every interval: 20 times as
+many at 20 pages. The other three rows were identical in every process.
+
+The further requests are the cursor cascade. One new row moves the end cursor
+of every page, so each following page becomes a different query and is fetched
+again, one after another. A created or deleted row costs the per-page arm an
+invalidation of every page plus that cascade, because edges have no `id` to
+edit them by. The `@connection` arm inserts or removes the edge in the cache.
+
+### Delivery time
+
+Median milliseconds until the list watcher holds the expected list. The server
+answers from memory, so network time is excluded: on a real connection every
+request in the table above adds a round trip.
+
+| Loaded pages | | 1 | 5 | 10 | 20 |
+|---|---|---:|---:|---:|---:|
+| Next page response to grown list | per page | 1.14 | 1.17 | 1.23 | 1.32 |
+| | `@connection` | 1.12 | **1.85** | **2.83** | **4.80** |
+| One field of one row changes | per page | 0.51 | 0.51 | 0.54 | 0.57 |
+| | `@connection` | 0.22 | **0.92** | **1.80** | **3.69** |
+| Polling cycle, nothing new | per page | 0.72 | 3.46 | 7.10 | 14.38 |
+| | `@connection` | 0.73 | 0.81 | 0.94 | 1.15 |
+| Polling cycle, one new row on top | per page | 1.23 | 9.67 | 20.55 | 42.92 |
+| | `@connection` | 0.93 | 1.68 | 2.68 | 4.63 |
+| Created row shown | per page | 1.34 | 11.77 | 25.73 | 55.45 |
+| | `@connection` | 0.23 | 0.93 | 1.83 | 3.67 |
+| Deleted row dropped | per page | 1.32 | 13.89 | 30.49 | 66.13 |
+| | `@connection` | 0.19 | 0.89 | 1.82 | 3.67 |
+
+**Where `@connection` is slower** (bold): loading a page, and changing one
+row, from five pages up. At 20 pages they take 4.8 ms and 3.7 ms, against
+1.3 ms and 0.6 ms for the per-page arm (3.6 and 6.5 times as long). Both still
+grow with the number of loaded rows. A watched read reuses every node whose
+records did not change, but the connection, its 1,000 edge objects and the
+frozen snapshot of the list are built again for each delivery, while the
+per-page arm only handles the 50-row page that changed. The sparse delivery
+of #199 does not apply: it covers a root field that is a list of identified
+objects, and a connection's list holds edges inside an object. The per-page
+arm here joins its pages by concatenating them and nothing more.
+
+Everything that involves a refetch is faster with `@connection` from five
+pages up, by 77–94%, before counting the avoided round trips. At one page
+loading and polling take the same time in both arms. `@connection` is ahead
+on created and deleted rows, which it writes to the cache instead of
+refetching, and on a one-row change, where it reuses the other 49 nodes.
+
+### Retained cache
+
+| Loaded pages | | 1 | 5 | 10 | 20 |
+|---|---|---:|---:|---:|---:|
+| Observers | per page | 1 | 5 | 10 | 20 |
+| | `@connection` | 1 | 1 | 1 | 1 |
+| Watched cache keys | per page | 708 | 3,540 | 7,080 | 14,160 |
+| | `@connection` | 708 | 3,058 | 5,808 | 11,308 |
+| Cache records | both | 101 | 351 | 601 | 1,101 |
+| `ROOT_QUERY` as JSON (bytes) | per page | 5,265 | 26,724 | 53,674 | 107,596 |
+| | `@connection` | 5,245 | 25,747 | 51,497 | 103,000 |
+| Retained Dart handles | per page | 4 | 20 | 40 | 80 |
+| | `@connection` | 54 | 270 | 540 | 1,080 |
+
+The cache itself is about the same size: the rows are the same entities either
+way, and the one merged list is 4% smaller as JSON than the 20 page objects.
+One observer watches 20% fewer keys than 20 observers do. The `@connection`
+arm retains one more Dart handle per loaded row: the built node that the
+watch keeps for reuse. Process RSS was not measured.
+
+### Method
+
+Linux x64, Intel Core i7-12700KF pinned to CPUs 0–7, release Rust 1.97.0,
+Dart 3.15.0-118.1.beta AOT. Four fresh processes per arm, alternating arm
+order. In each process and at each depth: two warm-ups, then nine measured
+samples, each on a new client. Times are medians of the four process medians;
+the widest spread between process medians was 8.1%. Other work was running on
+the machine. A second full run gave medians within 7% of these and the same
+counts. The
+[raw samples](https://github.com/nrbnlulu/shalom/blob/main/benchmarks/connection_pagination.jsonl)
+hold every sample in microseconds and the counts of each process.
+
+Each sample loads its pages through the link, then measures in this order:
+the last page (the clock starts when its response is handed to the client),
+an unchanged poll, a one-field change written by another operation, a poll
+after the server gained a row, a created row, and a deleted row. A poll is
+written to the cache directly, one response per query that a timer would
+refetch, so that its time does not depend on how the timers line up; the
+requests that real timers send are counted separately. After each step the
+harness checks that the delivered list equals the server's rows in order.
+The per-page arm publishes a list only when every requested page has data,
+which is what an app has to do to avoid showing a partial list. The browser
+and the worker isolate were not measured.
+
+```bash
+cargo build --locked --release -j 2 -p shalom_ffi
+lib="$PWD/target/release/libshalom_ffi.so"
+cd dart/shalom
+dart pub get
+out=<directory outside the repository>
+dart compile aot-snapshot benchmark/connection_per_page.dart -o "$out/per_page.aot"
+dart compile aot-snapshot benchmark/connection_merged.dart -o "$out/merged.aot"
+taskset -c 0-7 dartaotruntime "$out/per_page.aot" "$lib"
+taskset -c 0-7 dartaotruntime "$out/merged.aot" "$lib"
+```
+
+`BENCH_DEPTHS` (default `1,5,10,20`), `BENCH_SAMPLES` (9) and `BENCH_WARMUPS`
+(2) change the workload. Each process prints one JSON record.
+
 ## Dart client CI measurements
 
 The **Dart client** CodSpeed job separately measures full writes and single-item

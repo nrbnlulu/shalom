@@ -339,6 +339,15 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
                     continue;
                 }
                 let mut locator_path = vec![LocatorSegment::Field(field_key.clone())];
+                if crate::selection::is_connection_key(field_key) {
+                    modified |= remove_connection_edges(
+                        value,
+                        |node| node == entity_key,
+                        record_key,
+                        field_key,
+                        &mut changed,
+                    );
+                }
                 modified |= prune_cache_value(
                     value,
                     &entity_key,
@@ -358,6 +367,49 @@ impl<S: ShalomCacheValue> NormalizedCache<S> {
 
         Some((changed, entity_key))
     }
+}
+
+impl<S> NormalizedCache<S> {
+    /// Remove the edges of a `@connection` field whose node matches. Returns
+    /// the changed cache paths, empty when no edge matched.
+    pub(crate) fn remove_connection_edges(
+        &mut self,
+        record_key: &str,
+        field_key: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> HashSet<String> {
+        let mut changed = HashSet::new();
+        // Not `get_mut`: the record keeps its stamp when no edge matched.
+        if let Some(entry) = self.entries.get_mut(record_key)
+            && let Some(value) = entry.record.get_mut(field_key)
+            && remove_connection_edges(value, matches, record_key, field_key, &mut changed)
+        {
+            entry.stamp = next_stamp();
+        }
+        changed
+    }
+}
+
+/// An edge without its node has no place in the list: drop the edge itself
+/// instead of leaving a null `node` behind. Edges hold no locators.
+/// Returns whether an edge was removed.
+fn remove_connection_edges<S>(
+    connection: &mut CacheValue<S>,
+    matches: impl Fn(&str) -> bool,
+    record_key: &str,
+    field_key: &str,
+    changed: &mut HashSet<String>,
+) -> bool {
+    let Some(edges) = crate::connection::edges_mut(connection) else {
+        return false;
+    };
+    let loaded = edges.len();
+    edges.retain(|edge| !crate::connection::edge_node(edge).is_some_and(&matches));
+    let removed = edges.len() != loaded;
+    if removed {
+        changed.insert(format!("{record_key}.{field_key}"));
+    }
+    removed
 }
 
 pub fn unlink_record_target<S: ShalomCacheValue>(record: &mut CacheRecord<S>, target: &str) {

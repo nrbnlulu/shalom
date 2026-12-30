@@ -65,7 +65,31 @@ pub fn parse_schema(schema: &str) -> anyhow::Result<SharedSchemaContext> {
     } else {
         format!("{schema}\ndirective @updateable on QUERY\n")
     };
+    // A schema that declares its own `@connection` keeps it: its operations
+    // are sent as written and Shalom's pagination is not available.
+    let schema = if declares_directive(&schema, "connection") {
+        schema
+    } else {
+        format!(
+            "{schema}\n\"{}\"\ndirective @connection on FIELD\n",
+            crate::operation::parse::CONNECTION_DIRECTIVE_MARKER
+        )
+    };
     schema::resolver::resolve(&schema)
+}
+
+/// Whether the schema defines a directive of this name, however it is written.
+fn declares_directive(schema: &str, name: &str) -> bool {
+    use apollo_compiler::ast::{Definition, Document};
+
+    Document::parse(schema, "schema.graphql")
+        // A schema with errors is reported when it is resolved.
+        .unwrap_or_else(|errors| errors.partial)
+        .definitions
+        .iter()
+        .any(|definition| {
+            matches!(definition, Definition::DirectiveDefinition(directive) if directive.name == name)
+        })
 }
 
 fn ensure_observe_directive(schema: &str) -> String {

@@ -114,6 +114,15 @@ impl Owner {
                 #[cfg(not(target_family = "wasm"))]
                 let root = input.cursor(&scope);
                 let changed = match c.list_path {
+                    // `last` places a new edge at the end of the list.
+                    None if c.op == "insertEdge" => self.runtime.insert_connection_edge(
+                        &mut self.cache,
+                        &c.name,
+                        vars,
+                        root,
+                        c.last,
+                        &self.plans,
+                    )?,
                     Some(path) => self.runtime.upsert_list_item(
                         &mut self.cache,
                         &c.name,
@@ -318,6 +327,27 @@ impl Owner {
                     self.affected(&changed)
                 }
             }
+            "removeEdge" => {
+                let id = c.anchor.as_deref().ok_or_else(|| anyhow!("Missing id"))?;
+                let changed =
+                    self.runtime
+                        .remove_connection_node(&mut self.cache, &c.name, vars, id)?;
+                if changed.is_empty() {
+                    json!(false)
+                } else {
+                    self.affected(&changed)
+                }
+            }
+            "listKey" => json!(self.runtime.connection_list_key(&c.name, vars)?),
+            // Null for an operation without a `@connection` field.
+            "connection" => {
+                let op = self.runtime.operation_by_name(&c.name)?;
+                json!(op.connection.as_ref().map(|connection| json!({
+                    "field": connection.field,
+                    "after": connection.after_variable,
+                    "first": connection.first_variable,
+                })))
+            }
             "document" => {
                 let op = self.runtime.operation_by_name(&c.name)?;
                 json!([op.query, format!("{:?}", op.op_type())])
@@ -408,6 +438,18 @@ fn command(owner: &mut Owner, c: Command, data: Handle) -> Result<Response> {
             }?;
             Ok(Response::Host(value))
         }
+        // The stored `pageInfo` of a connection, null until it is loaded.
+        "pageInfo" => {
+            let scope = Scope::new(&owner.callbacks, &owner.counts);
+            let stored =
+                owner
+                    .runtime
+                    .connection_page_info(&owner.cache, &c.name, c.vars.as_ref())?;
+            Ok(Response::Host(match stored {
+                Some(page_info) => scope.resolve_output(scope.inspect(page_info)?)?,
+                None => data,
+            }))
+        }
         _ => Ok(Response::Control(owner.run(c)?)),
     }
 }
@@ -432,7 +474,7 @@ unsafe extern "C" fn shalom_packed_cache_call(
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<Handle> {
         let c: Command = serde_json::from_slice(unsafe { slice::from_raw_parts(text, len) })?;
         let owner = unsafe { &mut *owner };
-        let response = if matches!(c.op.as_str(), "write" | "upsertListItem") {
+        let response = if matches!(c.op.as_str(), "write" | "upsertListItem" | "insertEdge") {
             let input = if tree_len > 0 {
                 let scope = Scope::new(&owner.callbacks, &owner.counts);
                 Some(PackedInput::new(
@@ -482,7 +524,7 @@ mod browser {
         }
         pub fn command(&mut self, text: &str, data: u32) -> Result<JsValue, JsError> {
             let c: Command = serde_json::from_str(text)?;
-            let response = if matches!(c.op.as_str(), "write" | "upsertListItem") {
+            let response = if matches!(c.op.as_str(), "write" | "upsertListItem" | "insertEdge") {
                 self.owner.write(c, data).map(Response::Control)
             } else {
                 super::command(&mut self.owner, c, data)

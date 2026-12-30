@@ -1,5 +1,6 @@
 mod background;
 pub mod cache;
+mod connection;
 pub mod execution;
 pub mod gc;
 pub mod json_value;

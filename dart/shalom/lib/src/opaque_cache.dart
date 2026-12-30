@@ -503,6 +503,90 @@ final class _OpaqueCache implements OpaqueCacheApi {
   }
 
   @override
+  ConnectionField? connectionField(String name) {
+    _enter();
+    try {
+      final result = _command('connection', name: name) as Map?;
+      return result == null
+          ? null
+          : (
+              field: result['field'] as String,
+              after: result['after'] as String,
+              first: result['first'] as String?,
+            );
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  String connectionListKey(String name, {JsonObject? variables}) {
+    _enter();
+    try {
+      return _command('listKey', name: name, vars: variables) as String;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  JsonObject? connectionPageInfo(String name, {JsonObject? variables}) {
+    _enter();
+    try {
+      return _command('pageInfo', name: name, vars: variables) as JsonObject?;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  bool insertConnectionEdge(
+    String name,
+    JsonObject edge, {
+    JsonObject? variables,
+    bool atEnd = false,
+  }) {
+    _finishPending();
+    _enter();
+    try {
+      final result = _command(
+        'insertEdge',
+        name: name,
+        vars: variables,
+        data: edge,
+        start: -1,
+        last: atEnd,
+      );
+      if (result == null) return false;
+      _revision++;
+      _publish(result);
+      return true;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  bool removeConnectionNode(String name, String id, {JsonObject? variables}) {
+    _finishPending();
+    _enter();
+    try {
+      _revision++;
+      final result = _command(
+        'removeEdge',
+        name: name,
+        vars: variables,
+        anchor: id,
+      );
+      if (result == false) return false;
+      _publish(result);
+      return true;
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
   bool delete(String id) {
     _finishPending();
     _enter();

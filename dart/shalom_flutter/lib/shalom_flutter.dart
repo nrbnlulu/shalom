@@ -4,6 +4,7 @@ export 'src/optimistic_mutation_response.dart';
 export 'src/observable_state_mixin.dart' show ShalomObservingState;
 export 'src/data_state.dart'
     show
+        ShalomConnectionBuilders,
         ShalomDataBuilders,
         ShalomDataState,
         ShalomFailed,

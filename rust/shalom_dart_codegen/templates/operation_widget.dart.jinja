@@ -1,5 +1,6 @@
-{% set op_variables_exist = context.operation.variables | length > 0 %}
-{% set op_variables = context.operation.variables %}
+{% set connection = context.operation.connection -%}
+{% set op_variables = connection_caller_variables if connection else context.operation.variables %}
+{% set op_variables_exist = op_variables | length > 0 %}
 {% set typedefs = context.operation.typedefs %}
 {% set operation_name = context.operation.operation_name %}
 {% include "macros" %}
@@ -18,7 +19,7 @@ import '{{ operation_name }}.shalom.dart';
 import '{{ import_path }}';
 {% endfor -%}
 
-abstract class ${{ operation_name }} extends StatefulWidget with ShalomDataBuilders<{{ operation_name }}Data> {
+abstract class ${{ operation_name }} extends StatefulWidget with {{ 'ShalomConnectionBuilders' if connection else 'ShalomDataBuilders' }}<{{ operation_name }}Data> {
     static String operation$Name() => '{{ operation_name }}';
 
     final shalom_core.ExecutionPolicyInput executionPolicy;
@@ -33,7 +34,9 @@ abstract class ${{ operation_name }} extends StatefulWidget with ShalomDataBuild
 
     Widget buildLoading(BuildContext context);
     Widget buildError(BuildContext context, Object error);
-    Widget buildData(BuildContext context, {{ operation_name }}Data data);
+    {% if connection %}/// [data] holds every loaded page. [paging] tells whether more pages
+    /// exist and loads the next one into [data].
+    {% endif %}Widget buildData(BuildContext context, {{ operation_name }}Data data{% if connection %}, shalom_core.ConnectionPaging paging{% endif %});
 
     @override
     State<${{ operation_name }}> createState() => _${{ operation_name }}State();
@@ -46,7 +49,48 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
     {{ operation_name }}Variables? _variables$;
     {%- endif %}
     {{ operation_name }}Data? _data;
-    shalom_core.GraphQLFailure? _error;
+    shalom_core.GraphQLFailure? _error;{% if connection %}
+    shalom_core.ShalomRuntimeClient? _client$;
+    bool _loadingNextPage$ = false;
+    Object? _nextPageError$;
+    int _nextPageRequest$ = 0;
+
+    // A new subscription can observe another list.
+    void _observing$(shalom_core.ShalomRuntimeClient client) {
+        _client$ = client;
+        _nextPageRequest$++;
+        _loadingNextPage$ = false;
+        _nextPageError$ = null;
+    }
+
+    void _loadNextPage$() {
+        final client = _client$;
+        if (client == null || _loadingNextPage$ || !mounted) return;{% if op_variables_exist %}
+        // While new variables load, the rows on screen belong to the previous
+        // ones and the request would be made for the new ones.
+        if (_variables$ != widget.variables) return;{% endif %}
+        final request = ++_nextPageRequest$;
+        setState(() {
+            _loadingNextPage$ = true;
+            _nextPageError$ = null;
+        });
+        void done(Object? error) {
+            // Ignore a page requested for a list that is no longer observed.
+            if (!mounted || request != _nextPageRequest$) return;
+            setState(() {
+                _loadingNextPage$ = false;
+                _nextPageError$ = error;
+            });
+        }
+        {{ operation_name }}Observable(
+            {% if op_variables_exist %}
+            variables: widget.variables,
+            {% endif %}
+        ).fetchNextPage(client).then(
+            (response) => done(response is shalom_core.GraphQLData ? null : response),
+            onError: (Object error) => done(error),
+        );
+    }{% endif %}
 
     @override
     void reassemble() {
@@ -65,14 +109,17 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
     @override
     Stream<shalom_core.GraphQLResponse<{{ operation_name }}Data>> observe(
         shalom_core.ShalomRuntimeClient client,
-    ) => {{ operation_name }}Observable(
+    ) {% if connection %}{
+        _observing$(client);
+        return {% else %}=> {% endif %}{{ operation_name }}Observable(
             {% if op_variables_exist %}
             variables: widget.variables,
             {% endif %}
             executionPolicy: widget.executionPolicy,
             retryDelay: widget.retryDelay,
             autoRefetch: widget.autoRefetch,
-        ).observe(client);
+        ).observe(client);{% if connection %}
+    }{% endif %}
 
     @override
     void onResponse(shalom_core.GraphQLResponse<{{ operation_name }}Data> response) {
@@ -96,6 +143,12 @@ class _${{ operation_name }}State extends State<${{ operation_name }}>
     @override
     Widget build(BuildContext context) => widget.buildState(
         context,
-        ShalomDataState.held(data: _data, failure: _error{% if op_variables_exist %}, fromPrevious: _variables$ != widget.variables{% endif %}),
+        ShalomDataState.held(data: _data, failure: _error{% if op_variables_exist %}, fromPrevious: _variables$ != widget.variables{% endif %}),{% if connection %}
+        shalom_core.ConnectionPaging(
+            hasNextPage: {% if op_variables_exist %}_variables$ == widget.variables && {% endif %}_data?.{{ connection.field }}{{ "?" if connection.nullable }}.pageInfo{{ "?" if connection.page_info_nullable }}.hasNextPage == true,
+            isLoadingNextPage: _loadingNextPage$,
+            nextPageError: _nextPageError$,
+            loadNextPage: _loadNextPage$,
+        ),{% endif %}
     );
 }

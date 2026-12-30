@@ -70,3 +70,28 @@ type Cat implements Animal {
   name: String!
   color: String!
 }
+
+extend type Query {
+  sitesConnection(filter: String, first: Int!, after: String): SiteConnection!
+}
+
+type SiteConnection {
+  totalCount: Int!
+  pageInfo: PageInfo!
+  edges: [SiteEdge!]!
+}
+
+type SiteEdge {
+  cursor: String!
+  node: Site!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type Site {
+  id: ID!
+  name: String!
+}

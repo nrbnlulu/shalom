@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart' show nonVirtual;
 import 'package:flutter/widgets.dart';
-import 'package:shalom/shalom.dart' show GraphQLFailure;
+import 'package:shalom/shalom.dart' show ConnectionPaging, GraphQLFailure;
 
 /// What a generated `@Query`, `@Subscription` or `@Fragment` widget holds.
 ///
@@ -14,6 +14,9 @@ import 'package:shalom/shalom.dart' show GraphQLFailure;
 /// - [ShalomLoadingWithPrevious]: the variables (for a fragment, the ref)
 ///   changed and the new ones have not answered. It wraps what was held for
 ///   the previous ones.
+///
+/// A `@connection` query widget builds through [ShalomConnectionBuilders],
+/// whose `buildState` also receives the paging.
 ///
 /// A widget calls `buildState` with [ShalomLoaded], [ShalomFailed] or
 /// [ShalomFailedWithData] only for the variables it observes now. What was
@@ -161,6 +164,57 @@ mixin ShalomDataBuilders<TData> {
         ShalomLoadingWithPrevious(:final previous) =>
           buildState(context, previous),
         ShalomLoaded(:final data) => buildData(context, data),
+        ShalomFailed(:final failure) ||
+        ShalomFailedWithData(:final failure) =>
+          buildError(context, failure),
+      };
+}
+
+/// The builders of a generated `@connection` query widget: those of
+/// [ShalomDataBuilders], with a [ConnectionPaging] as a further argument of
+/// [buildData], [buildState] and [buildDefaultState].
+///
+/// A mixin that overrides [buildState] for both kinds of widget declares the
+/// argument as optional, which is a valid override of either:
+///
+/// ```dart
+/// mixin class AppMixin {
+///   Widget buildState(
+///     BuildContext context,
+///     ShalomDataState<Object?> state, [
+///     ConnectionPaging? paging,
+///   ]) { ... }
+/// }
+/// ```
+mixin ShalomConnectionBuilders<TData> {
+  Widget buildLoading(BuildContext context);
+  Widget buildError(BuildContext context, Object error);
+  Widget buildData(BuildContext context, TData data, ConnectionPaging paging);
+
+  /// Chooses what to build for [state]. Without an override it builds
+  /// [buildDefaultState].
+  Widget buildState(
+    BuildContext context,
+    ShalomDataState<TData> state,
+    ConnectionPaging paging,
+  ) =>
+      buildDefaultState(context, state, paging);
+
+  /// [buildError] when a failure is held, with or without data, [buildData]
+  /// when only data is held, and [buildLoading] when nothing is. For
+  /// [ShalomLoadingWithPrevious] it calls [buildState] with what was held
+  /// before.
+  @nonVirtual
+  Widget buildDefaultState(
+    BuildContext context,
+    ShalomDataState<TData> state,
+    ConnectionPaging paging,
+  ) =>
+      switch (state) {
+        ShalomLoading() => buildLoading(context),
+        ShalomLoadingWithPrevious(:final previous) =>
+          buildState(context, previous, paging),
+        ShalomLoaded(:final data) => buildData(context, data, paging),
         ShalomFailed(:final failure) ||
         ShalomFailedWithData(:final failure) =>
           buildError(context, failure),

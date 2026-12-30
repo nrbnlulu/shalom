@@ -1,9 +1,11 @@
 {% include "macros" %}
 
-{% set op_variables = context.operation.variables %}
-{% set op_variables_exist = context.operation.variables | length > 0 %}
-{% set typedefs = context.operation.typedefs %}
 {% set is_observe = context.operation.observe %}
+{# The runtime sets the cursor of an observed connection. A one-shot request passes its own. -#}
+{% set connection = context.operation.connection if is_observe else none -%}
+{% set op_variables = connection_caller_variables if connection else context.operation.variables %}
+{% set op_variables_exist = op_variables | length > 0 %}
+{% set typedefs = context.operation.typedefs %}
 
 
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, unused_import, camel_case_types, unnecessary_this, unnecessary_non_null_assertion, depend_on_referenced_packages, empty_statements, annotate_overrides, no_leading_underscores_for_local_identifiers, unnecessary_cast, camel_case_extensions
@@ -71,7 +73,48 @@ class {{ operation_name }}Data implements shalom_core.OperationInterface{% if is
             variables: variables?.toShalomValue(),
             {% endif %}
         );
+    }{% if connection %}
+
+    /// Inserts [edge] into the loaded list of this query, without a request.
+    /// A new edge goes to the start of the list, or to its end with [atEnd].
+    /// If its node is already listed, that edge is updated where it is.
+    /// Completes with `false` when the list is not loaded.
+    static Future<bool> insertEdgeInto(
+        shalom_core.CacheProxy cache, {
+        {% if op_variables_exist %}
+        required {{ operation_name }}Variables variables,
+        {% endif %}
+        required {{ operation_name }}_{{ connection.field }}_edges edge,
+        bool atEnd = false,
+    }) {
+        return cache.insertJsonConnectionEdgeAsync(
+            name: '{{ operation_name }}',
+            {% if op_variables_exist %}
+            variables: variables.toJson(),
+            {% endif %}
+            edge: edge.toJson(),
+            atEnd: atEnd,
+        );
     }
+
+    /// Removes the edge of the node with [id] from the loaded list of this
+    /// query. The entity stays in the cache and in every other list.
+    /// Completes with `false` when the node is not listed.
+    static Future<bool> removeNodeFrom(
+        shalom_core.CacheProxy cache, {
+        {% if op_variables_exist %}
+        required {{ operation_name }}Variables variables,
+        {% endif %}
+        required String id,
+    }) {
+        return cache.removeConnectionNodeAsync(
+            name: '{{ operation_name }}',
+            {% if op_variables_exist %}
+            variables: variables.toJson(),
+            {% endif %}
+            id: id,
+        );
+    }{% endif %}
     {% endif %}
 }
 
@@ -161,7 +204,18 @@ final class {{ operation_name }}Observable {
             retryDelay: retryDelay,
             autoRefetch: autoRefetch,
         );
-    }
+    }{% if connection %}
+
+    /// Requests the page after the loaded ones and merges it into the list
+    /// that [observe] delivers. See [shalom_core.ShalomRuntimeClient.fetchNextPage].
+    Future<shalom_core.GraphQLResponse<bool>> fetchNextPage(shalom_core.ShalomRuntimeClient client) {
+        return client.fetchNextPage(
+            name: operation$Name(),
+            {% if op_variables_exist %}
+            jsonVariables: variables.toJson(),
+            {% endif %}
+        );
+    }{% endif %}
 }
 
 {% if op_variables_exist %}

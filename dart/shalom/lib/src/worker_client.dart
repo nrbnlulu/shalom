@@ -745,6 +745,41 @@ Future<bool> Function(ShalomRuntimeClient) _upsert(
       variables: variables,
     );
 
+Future<GraphQLResponse<bool>> Function(ShalomRuntimeClient) _nextPage(
+  String name,
+  ShalomJsonValue? variables,
+  JsonObject? jsonVariables,
+) =>
+    (client) => client.fetchNextPage(
+      name: name,
+      variables: variables,
+      jsonVariables: jsonVariables,
+    );
+
+Future<bool> Function(ShalomRuntimeClient) _insertEdge(
+  String name,
+  JsonObject? variables,
+  JsonObject edge,
+  bool atEnd,
+) =>
+    (client) => client.insertJsonConnectionEdgeAsync(
+      name: name,
+      variables: variables,
+      edge: edge,
+      atEnd: atEnd,
+    );
+
+Future<bool> Function(ShalomRuntimeClient) _removeNode(
+  String name,
+  JsonObject? variables,
+  String id,
+) =>
+    (client) => client.removeConnectionNodeAsync(
+      name: name,
+      variables: variables,
+      id: id,
+    );
+
 Future<BigInt> Function(ShalomRuntimeClient) _optimistic(
   String name,
   MutationInterface data,
@@ -1028,6 +1063,53 @@ class _WorkerClient extends ShalomRuntimeClient {
       _ownedOrNull(variables),
     ),
   );
+
+  @override
+  Future<GraphQLResponse<bool>> fetchNextPage({
+    required String name,
+    ShalomJsonValue? variables,
+    JsonObject? jsonVariables,
+  }) => _host.call(
+    _nextPage(name, _ownedValue(variables), _ownedOrNull(jsonVariables)),
+  );
+
+  @override
+  bool insertJsonConnectionEdge({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) => throw UnsupportedError(
+    'A worker client cannot answer synchronously; '
+    'use insertJsonConnectionEdgeAsync',
+  );
+
+  @override
+  Future<bool> insertJsonConnectionEdgeAsync({
+    required String name,
+    JsonObject? variables,
+    required JsonObject edge,
+    bool atEnd = false,
+  }) => _host.call(
+    _insertEdge(name, _ownedOrNull(variables), _owned(edge), atEnd),
+  );
+
+  @override
+  bool removeConnectionNode({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) => throw UnsupportedError(
+    'A worker client cannot answer synchronously; '
+    'use removeConnectionNodeAsync',
+  );
+
+  @override
+  Future<bool> removeConnectionNodeAsync({
+    required String name,
+    JsonObject? variables,
+    required String id,
+  }) => _host.call(_removeNode(name, _ownedOrNull(variables), id));
 
   /// A target is the list itself; only its address needs to cross isolates.
   ShalomListRef<Object?>? _address(ShalomListRef<Object?>? target) =>

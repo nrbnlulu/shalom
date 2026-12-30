@@ -85,6 +85,10 @@ pub struct FieldSelection {
     pub kind: SelectionKind,
     #[serde(default)]
     pub arguments: Vec<FieldArgument>,
+    /// Marked with the client-only `@connection` directive: the runtime keeps
+    /// one merged edge list for this field instead of one value per page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connection: bool,
 }
 
 impl std::hash::Hash for FieldSelection {
@@ -122,6 +126,7 @@ impl FieldSelection {
             selection_common,
             kind,
             arguments,
+            connection: false,
         }
     }
 

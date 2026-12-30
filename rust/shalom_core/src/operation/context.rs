@@ -156,6 +156,22 @@ impl Default for TypeDefs {
     }
 }
 
+/// The `@connection` field of a query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OperationConnection {
+    /// Response name of the root field.
+    pub field: String,
+    /// Operation variable bound to the field's `after` argument.
+    pub after_variable: String,
+    /// The variable passed as `first`, when the operation uses it for nothing
+    /// else: it then only sets the size of a page.
+    pub first_variable: Option<String>,
+    /// Whether the connection field itself can be null.
+    pub nullable: bool,
+    /// Whether its `pageInfo` can be null.
+    pub page_info_nullable: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct OperationContext {
     #[serde(skip_serializing)]
@@ -175,6 +191,7 @@ pub struct OperationContext {
     op_ty: OperationType,
     observe: bool,
     pub updateable: bool,
+    pub connection: Option<OperationConnection>,
 }
 
 unsafe impl Send for OperationContext {}
@@ -202,6 +219,7 @@ impl OperationContext {
             op_ty,
             observe,
             updateable: false,
+            connection: None,
         }
     }
     pub fn get_operation_name(&self) -> &str {
@@ -226,6 +244,9 @@ impl OperationContext {
     }
     pub fn get_variable(&self, name: &str) -> Option<&OperationVariable> {
         self.variables.get(name)
+    }
+    pub fn variables(&self) -> &HashMap<String, OperationVariable> {
+        &self.variables
     }
 }
 

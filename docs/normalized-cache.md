@@ -190,10 +190,253 @@ Deleting an entity:
 !!! note "Permanent deletion & optimistic updates"
     `delete` performs an immediate, permanent deletion across the cache and does not take rollback snapshots. It should be used after a mutation succeeds (e.g. inside `executeWithCacheUpdate`) or in response to real-time events, rather than inside `executeOptimistic`. If an earlier optimistic mutation on the same field subsequently rolls back, the runtime detects missing references and automatically refetches fresh data from the network.
 
+## Paginated lists (Relay connections)
+
+A field is cached under all of its arguments, so `sites(first: 50)` and
+`sites(first: 50, after: "x")` are unrelated entries and every page of a list
+is its own query. Mark the field `@connection` and Shalom keeps one list for
+it instead:
+
+```graphql
+query Sites($filter: SiteFilter, $first: Int!, $after: String) {
+  sites(filter: $filter, first: $first, after: $after) @connection {
+    totalCount
+    pageInfo { hasNextPage endCursor }
+    edges { cursor node { id name } }
+  }
+}
+```
+
+The list is identified by the field and its arguments other than `first`,
+`after`, `last` and `before`. Each filter has its own list, and the page size
+is not part of the identity. The directive is removed from the request sent
+to the server. Fields without it are cached exactly as before.
+
+One observed query delivers every loaded page and grows as pages load:
+
+```dart
+@Query(r'''
+($filter: SiteFilter, $first: Int!, $after: String) {
+  sites(filter: $filter, first: $first, after: $after) @connection {
+    pageInfo { hasNextPage endCursor }
+    edges { node { id name } }
+  }
+}
+''')
+class SitesList extends $SitesList {
+  const SitesList({super.key, required super.variables, super.autoRefetch});
+
+  @override
+  Widget buildData(BuildContext context, SitesListData data, ConnectionPaging paging) {
+    final edges = data.sites.edges;
+    final footer = paging.hasNextPage || paging.nextPageError != null;
+    return ListView.builder(
+      itemCount: edges.length + (footer ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index < edges.length) return Text(edges[index].node.name);
+        if (paging.nextPageError != null) {
+          return TextButton(onPressed: paging.loadNextPage, child: const Text('Retry'));
+        }
+        // Built when the end of the list scrolls into view.
+        WidgetsBinding.instance.addPostFrameCallback((_) => paging.loadNextPage());
+        return const Center(child: CircularProgressIndicator());
+      },
+    );
+  }
+  // buildLoading and buildError as for any query widget.
+}
+```
+
+A `@connection` widget mixes in `ShalomConnectionBuilders<SitesListData>`
+where other widgets mix in `ShalomDataBuilders`: the same builders, with the
+paging as a further argument of `buildData`, `buildState` and
+`buildDefaultState`.
+
+`SitesListVariables` has no `after`: Shalom sets the cursor. `paging` holds
+`hasNextPage`, `isLoadingNextPage`, `nextPageError` and `loadNextPage`. A
+failed next page sets `nextPageError` and leaves the loaded rows in `data`;
+`buildError` is only for the query itself. `loadNextPage` does nothing while a
+page is loading or when there is none, so a footer can call it freely.
+
+Without the widget, call
+`SitesListObservable(variables: ...).fetchNextPage(client)` or
+`client.fetchNextPage(name: ..., jsonVariables: ...)`. The future completes
+with `GraphQLData(true)` once the page is merged, `GraphQLData(false)` when
+there was nothing to request (the list is not loaded, or has no next page),
+and with the `GraphQLError` or `LinkExceptionResponse` otherwise. Concurrent
+calls share one request when their variables differ at most in the page size
+and in order.
+
+### When a refresh fails
+
+`buildState(context, state, paging)` receives the same `ShalomDataState` as
+any [query widget](quickstart.md#keeping-data-when-a-request-fails). Without
+an override a failure replaces the rows with `buildError`. `data` holds every
+loaded page, so an override can keep them on screen:
+
+```dart
+@override
+Widget buildState(
+  BuildContext context,
+  ShalomDataState<SitesListData> state,
+  ConnectionPaging paging,
+) => switch (state) {
+  ShalomFailedWithData(:final data) => Column(
+    children: [
+      const Text('Refresh failed'),
+      Expanded(child: buildData(context, data, paging)),
+    ],
+  ),
+  _ => super.buildState(context, state, paging),
+};
+```
+
+| State | `data` in `state` | `paging` |
+|---|---|---|
+| First load | none | no next page |
+| Loaded | every loaded page | as the server reported |
+| First page or poll failed, with rows | every loaded page | as before the failure; `loadNextPage` still works |
+| Failed, no rows | none | no next page |
+| Variables changed, loading | rows of the previous variables, inside `ShalomLoadingWithPrevious` | no next page; `loadNextPage` does nothing |
+| Next page failed | every loaded page, state unchanged | `nextPageError` set |
+
+A mixin that overrides `buildState` for connection widgets and ordinary ones
+declares the paging as optional, which is a valid override of both:
+
+```dart
+mixin class AppWidgetMixin {
+  Widget buildState(
+    BuildContext context,
+    ShalomDataState<Object?> state, [
+    ConnectionPaging? paging,
+  ]) {
+    final Object widget = this;
+    if (widget is ShalomConnectionBuilders<Object?>) {
+      return widget.buildDefaultState(context, state, paging!);
+    }
+    widget as ShalomDataBuilders<Object?>;
+    return widget.buildDefaultState(context, state);
+  }
+}
+```
+
+A generic mixin `on ShalomDataBuilders<TData>` does not apply to a connection
+widget; write it `on ShalomConnectionBuilders<TData>` for those.
+
+With `autoRefetch`, polling goes on after a failed attempt. The next
+successful poll requests the first page only and delivers every loaded page
+again.
+
+### What a refetch does
+
+A refetch (`autoRefetch` or a retry) requests **the first page only**, however
+many pages are loaded. Its response is merged like this:
+
+- If the page ends on a row that is already loaded, and contains every loaded
+  row above that one, it replaces those rows and everything below stays. New
+  rows appear at the top; the loaded pages survive.
+- Otherwise the page becomes the whole list, and later pages have to be
+  loaded again. This happens when the page ends on a new row (a full page or
+  more of new rows arrived, so there may be a gap below it), when a loaded row
+  above its end is missing from it (removed on the server, or moved further
+  down), or when it reports `hasNextPage: false`.
+
+The second rule is deliberately conservative. A missing row cannot be told
+apart from a moved one, and keeping the rows below a page that does not line
+up with them would hide rows the server still lists.
+
+What this leaves stale:
+
+- Rows on later pages are not requested again. A row removed from a later
+  page on the server stays in the list, and a changed order among later pages
+  is not seen, until the list is reset or the row is removed from the cache.
+- Field changes of rows on later pages arrive only through other operations
+  that return the same entity, not through the list's own polling.
+- `totalCount` and other fields of the connection come from the page merged
+  last, first or next (only `startCursor` and `hasPreviousPage` stay from the
+  top of the list), so `totalCount` can disagree with the number of rows after
+  a removal that the list has not seen.
+- A row removed on the server from the first page resets the list to one page
+  at the next refetch. Remove it from the cache first (see below) and the
+  loaded pages stay.
+
+A next page is appended only if its cursor is still the end of the list; one
+that arrives after the list was reset is dropped. A row is never listed twice:
+a row of a next page that is already loaded keeps its place and takes the new
+fields of its edge.
+
+Invalidating a `@connection` query (`invalidateOperations`, `evictOperation`)
+drops the whole list of the matching filter and refetches its first page with
+one request, so later pages have to be loaded again. `first` and `after` in the given variables are ignored. Prefer
+the edits below when you know what changed.
+
+### Adding and removing rows without a refetch
+
+```dart
+// After a create mutation, inside executeWithCacheUpdate:
+await SitesListData.insertEdgeInto(
+  cache,
+  variables: SitesListVariables(first: 50, filter: filter),
+  edge: SitesList_sites_edges(
+    node: SitesList_sites_edges_node(id: site.id, name: site.name),
+  ),
+);
+// Out of this list only. The entity stays in the cache:
+await SitesListData.removeNodeFrom(cache, variables: variables, id: siteId);
+// Out of every list, together with the entity:
+await cache.delete(siteId);
+```
+
+A new edge goes to the start of the list, or to its end with `atEnd: true`.
+If the node is already listed, its edge is updated where it is. Both calls
+complete with `false`, writing nothing, when the list is not loaded.
+`removeNodeFrom` also does so when the node is not listed.
+
+Without generated code, `insertJsonConnectionEdgeAsync` and
+`removeConnectionNodeAsync` take JSON, on the client and on `CacheProxy`.
+The forms without `Async` return the result directly, and throw on a client
+created with `useWorkerIsolate`, like `upsertJsonListItem`. Everything else
+on this page works the same with a
+[worker isolate](installation.md#worker-isolate).
+
+`delete` removes the row's edge from every `@connection` list. In a paginated
+list without the directive it leaves the edge in place with a null `node`. If
+`node` is non-null in the schema, that query cannot be read from the cache
+until it is refetched.
+
+An inserted edge does not move the cursor that the next page continues from.
+The next refetch decides where a row inserted at the start really is: if the
+first page has it at the same place the loaded pages stay, and if the server
+lists it somewhere else the list restarts from that page. `atEnd` means the end
+of what is loaded now: the row stays where it is, and pages loaded later are
+appended below it.
+
+### Requirements
+
+`@connection` is accepted on one root field of a query, with forward
+pagination. Registration fails with a message otherwise:
+
+- `after` is bound to a nullable operation variable without a default, used
+  nowhere else in the operation. `last` and `before` are not supported.
+- The field selects `edges { node { ... } }` and
+  `pageInfo { hasNextPage endCursor }` directly, without aliases or fragments
+  at those levels. Fragments inside `node` are fine.
+- `node` is an object type with a non-null `id`. The connection, edge and
+  `pageInfo` types have no `id`.
+- Not inside fragments, mutations, subscriptions or nested fields.
+- No root field is named `insertEdgeInto` or `removeNodeFrom`: the generated
+  data class has static methods of those names. Use another alias.
+
+A one-shot `Request...` operation generated from a `.graphql` file keeps its
+`after` variable, and its request is sent without the directive. A schema
+that declares its own `@connection` directive keeps it: Shalom then sends the
+directive as written and does not paginate.
+
 ## Invalidating operations
 
-When patching the cache by hand isn't practical (e.g. server-side sorting,
-pagination, or computed fields), invalidate the affected operations instead.
+When patching the cache by hand isn't practical (e.g. server-side sorting or
+computed fields), invalidate the affected operations instead. For paginated
+lists, see [Paginated lists](#paginated-lists-relay-connections).
 Invalidation evicts the operation's root cache entry and signals its matching
 active subscriptions to refetch fresh data from the network on their existing streams.
 

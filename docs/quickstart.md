@@ -286,6 +286,8 @@ An error that is not a response, such as data that cannot be decoded, is reporte
 
     Use one of the two forms per widget. A widget that mixes in an untyped `buildState` and a typed one does not compile, because the typed one is not a valid override of the untyped one.
 
+A `@connection` query widget passes its paging to `buildData` and `buildState` as a third argument. See [Paginated lists](normalized-cache.md#paginated-lists-relay-connections) for its `buildState` and for a mixin that covers both kinds of widget.
+
 A fragment scope has the same state through a second constructor, `AlbumWidgetScope.state(ref: ..., builder: (context, state) => ...)`.
 
 ## 7. (Optional) Configure `shalom.yml`

@@ -69,6 +69,18 @@ impl ShalomCacheValue for Scalar {
             _ => None,
         }
     }
+    fn equals_json(&self, value: &Value) -> bool {
+        match self {
+            Self::Native(native) => native == value,
+            Self::Dart(leaf) => serde_json::to_string(value)
+                .ok()
+                .and_then(|json| call(&leaf.host, "literal", &json.into(), &JsValue::NULL).ok())
+                .and_then(|slot| call(&leaf.host, "retain", &slot, &JsValue::NULL).ok())
+                .and_then(|other| call(&leaf.host, "equal", &leaf.value, &other).ok())
+                .and_then(|equal| equal.as_bool())
+                .unwrap_or(false),
+        }
+    }
 }
 pub(super) struct Scope<'a> {
     host: &'a Function,

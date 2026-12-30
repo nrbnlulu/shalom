@@ -128,6 +128,11 @@ pub(crate) fn parse_fragment(
     // Inject __typename into union and interface selections
     // and inject id into object selections that have an id field
     let schema = &global_ctx.schema_ctx.schema;
+    anyhow::ensure!(
+        !crate::operation::parse::selection_set_uses_connection(schema, &fragment.selection_set),
+        "@connection is only supported on a root field of a query, not in fragment {}",
+        fragment_ctx.name
+    );
     let fragment_mut = fragment.make_mut();
     inject_typename_in_selection_set(schema, &mut fragment_mut.selection_set, global_ctx);
     inject_id_in_selection_set(schema, &mut fragment_mut.selection_set, global_ctx);

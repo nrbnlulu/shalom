@@ -3,7 +3,7 @@
 use crate::{
     cache::NormalizedCache,
     read::CacheReader,
-    selection::{field_cache_key, resolve_object_selections},
+    selection::{resolve_object_selections, selection_cache_key},
 };
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
@@ -258,7 +258,7 @@ impl CacheRegistry {
             Some((typename, id)) => format!("{typename}:{id}"),
             None => crate::normalization::operation_root(&op).to_owned(),
         };
-        let key = field_cache_key(selected.schema_field_name(), &selected.arguments, variables);
+        let key = selection_cache_key(&selected, variables);
         crate::normalization::Normalizer::upsert_list_item(
             ctx,
             cache,
@@ -269,6 +269,107 @@ impl CacheRegistry {
             input,
             plans,
         )
+    }
+
+    /// The `@connection` field of a registered query and its edge selection.
+    fn connection_selection(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<(
+        shalom_core::operation::types::FieldSelection,
+        shalom_core::operation::types::SelectionKind,
+    )> {
+        use shalom_core::operation::types::SelectionKind;
+
+        let ctx = self.global_ctx();
+        let op = self.operation_by_name(name)?;
+        let selection = resolve_object_selections(op.get_root(), &ctx)
+            .into_iter()
+            .find(|selection| selection.connection)
+            .ok_or_else(|| anyhow::anyhow!("operation '{name}' has no @connection field"))?;
+        let edges = match &selection.kind {
+            SelectionKind::Object(connection) => {
+                resolve_object_selections(&connection.common, &ctx)
+                    .into_iter()
+                    .find(|field| field.schema_field_name() == crate::connection::EDGES)
+            }
+            _ => None,
+        };
+        match edges.map(|edges| edges.kind) {
+            Some(SelectionKind::List(edges)) => Ok((selection, edges.of_kind.clone())),
+            _ => anyhow::bail!("operation '{name}' does not select connection edges"),
+        }
+    }
+
+    /// The cache key of the list that `variables` select. Variables that only
+    /// page through a list do not change it.
+    pub fn connection_list_key(
+        &self,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+    ) -> anyhow::Result<String> {
+        let (selection, _) = self.connection_selection(name)?;
+        Ok(selection_cache_key(&selection, variables))
+    }
+
+    /// The stored `pageInfo` of a query's connection. `None` until a first
+    /// page is loaded.
+    pub fn connection_page_info<'c, S: crate::json_value::ShalomCacheValue>(
+        &self,
+        cache: &'c NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+    ) -> anyhow::Result<Option<&'c crate::cache::CacheValue<S>>> {
+        let (selection, _) = self.connection_selection(name)?;
+        let key = selection_cache_key(&selection, variables);
+        Ok(cache
+            .get("ROOT_QUERY")
+            .and_then(|root| root.get(&key))
+            .and_then(crate::connection::page_info))
+    }
+
+    /// Insert one edge into a loaded connection, at the start unless `at_end`.
+    /// An edge whose node is already listed is updated where it is. `None`
+    /// means the connection is not loaded.
+    pub fn insert_connection_edge<'a, S: crate::json_value::ShalomCacheValue + 'a>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+        input: S::Input<'a>,
+        at_end: bool,
+        plans: &crate::selection::SelectionPlans,
+    ) -> anyhow::Result<Option<HashSet<String>>> {
+        plans.bind_registry(&self.cache_generation);
+        let (selection, edge) = self.connection_selection(name)?;
+        crate::normalization::Normalizer::insert_connection_edge(
+            self.global_ctx(),
+            cache,
+            variables,
+            "ROOT_QUERY",
+            selection_cache_key(&selection, variables),
+            &edge,
+            input,
+            at_end,
+            plans,
+        )
+    }
+
+    /// Remove the edge of the node with `id` from one loaded connection and
+    /// keep the entity. Returns the changed cache paths, empty if not listed.
+    pub fn remove_connection_node<S: crate::json_value::ShalomCacheValue>(
+        &self,
+        cache: &mut NormalizedCache<S>,
+        name: &str,
+        variables: Option<&Map<String, Value>>,
+        id: &str,
+    ) -> anyhow::Result<HashSet<String>> {
+        let (selection, _) = self.connection_selection(name)?;
+        Ok(cache.remove_connection_edges(
+            "ROOT_QUERY",
+            &selection_cache_key(&selection, variables),
+            |node| node.split_once(':').is_some_and(|(_, node)| node == id),
+        ))
     }
 
     /// Normalize one absolute list window into an unpublished staging cache.
@@ -313,7 +414,7 @@ impl CacheRegistry {
             for selection in resolve_object_selections(op.get_root(), &self.global_ctx()) {
                 let name = selection.schema_field_name();
                 if name != "__typename" {
-                    let key = field_cache_key(name, &selection.arguments, variables);
+                    let key = selection_cache_key(&selection, variables);
                     if record.remove(&key).is_some() {
                         changed.insert(format!("{root}.{key}"));
                     }
