@@ -258,6 +258,20 @@ fn unsupported_placements_and_shapes_are_rejected_at_registration() {
         ),
         "cannot be used anywhere else in the operation",
     );
+    for (spread, fragment) in [
+        ("... on Query { insertEdgeInto: site { id } }", ""),
+        (
+            "...Root",
+            "fragment Root on Query { removeNodeFrom: site { id } }",
+        ),
+    ] {
+        rejected(
+            format!(
+                "query Q($after: String) {{ sites(first: 2, after: $after) @connection {body} {spread} }} {fragment}"
+            ),
+            "is a method of its generated data class",
+        );
+    }
     for helper in ["insertEdgeInto", "removeNodeFrom"] {
         rejected(
             format!(
@@ -852,6 +866,51 @@ fn a_next_page_updates_the_edge_fields_of_a_listed_node() {
     // Updated where it is, and not listed twice.
     assert_eq!(f.ids("a"), ["1", "2", "3", "4", "5"]);
     assert_eq!(f.read("a").data["sites"]["edges"][3]["cursor"], "c4-moved");
+}
+
+#[test]
+fn a_node_listed_twice_in_one_page_is_listed_once() {
+    let mut f = fixture();
+    f.write(&vars("a", None), &page(&["1", "2", "1"], true, 6));
+    assert_eq!(f.ids("a"), ["1", "2"]);
+    f.write(&vars("a", Some("c1")), &page(&["3", "3", "4"], true, 6));
+    assert_eq!(f.ids("a"), ["1", "2", "3", "4"]);
+    // A refetch of the top over a loaded list as well.
+    f.write(&vars("a", None), &page(&["0", "0", "1"], true, 7));
+    assert_eq!(f.ids("a"), ["0", "1", "2", "3", "4"]);
+}
+
+/// Fragments that the operation spreads count like its own selections.
+#[test]
+fn the_variables_of_a_connection_are_followed_into_fragments() {
+    let schema = format!("{SCHEMA}\ndirective @tag(value: String, size: Int) on FIELD");
+    let body = "{ pageInfo { hasNextPage endCursor } edges { node { id ...Tagged } } }";
+    let register = |query: &str, fragments: &str| {
+        CacheRegistry::from_schema(&schema)
+            .unwrap()
+            .register_operation(&format!("{query} {fragments}"))
+    };
+    let query = format!(
+        "query Q($first: Int!, $after: String) {{ sites(first: $first, after: $after) @connection {body} }}"
+    );
+    for fragments in [
+        "fragment Tagged on Site { name @tag(value: $after) }",
+        "fragment Tagged on Site { ...Deeper } fragment Deeper on Site { name @tag(value: $after) }",
+    ] {
+        let error = register(&query, fragments).unwrap_err().to_string();
+        assert!(error.contains("cannot be used anywhere else"), "{error}");
+    }
+    let op = register(
+        &query,
+        "fragment Tagged on Site { name @tag(size: $first) }",
+    )
+    .unwrap();
+    assert_eq!(op.connection.as_ref().unwrap().first_variable, None);
+    let op = register(&query, "fragment Tagged on Site { name }").unwrap();
+    assert_eq!(
+        op.connection.as_ref().unwrap().first_variable.as_deref(),
+        Some("first")
+    );
 }
 
 /// The page size is not part of a list's identity, so evicting with another

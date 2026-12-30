@@ -523,16 +523,24 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
       throw ArgumentError.value(name, 'name', 'Not a @connection query');
     }
     final vars = _listVars(name, _requestVars(variables, jsonVariables));
-    // Calls that differ only in page size or in the order of their variables
-    // share a request. Any other variable can change what is selected.
+    final pageInfo = _cache.connectionPageInfo(name, variables: vars);
+    final cursor = pageInfo?['endCursor'];
+    if (cursor == null || pageInfo?['hasNextPage'] != true) {
+      return const GraphQLData(data: false);
+    }
+    // Calls for the same page that differ only in page size or in the order of
+    // their variables share a request. Any other variable can change what is
+    // selected.
     final key = jsonEncode([
       name,
+      cursor,
       _canonical({
         for (final entry in (vars ?? const <String, dynamic>{}).entries)
           if (entry.key != connection.first) entry.key: entry.value,
       }),
     ]);
-    return await (_nextPages[key] ??= _fetchNextPage(name, vars, connection)
+    return await (_nextPages[key] ??=
+        _fetchNextPage(name, vars, connection, cursor)
         // A block body: returning the removed future would make it wait on itself.
         .whenComplete(() {
           _nextPages.remove(key);
@@ -543,13 +551,9 @@ class ShalomRuntimeClient implements OptimisticLeaseOwner {
     String name,
     JsonObject? vars,
     ConnectionField connection,
+    Object cursor,
   ) async {
     final (:field, :after, first: _) = connection;
-    final pageInfo = _cache.connectionPageInfo(name, variables: vars);
-    final cursor = pageInfo?['endCursor'];
-    if (cursor == null || pageInfo?['hasNextPage'] != true) {
-      return const GraphQLData(data: false);
-    }
     final pageVars = <String, dynamic>{...?vars, after: cursor};
     final generation = _generation;
     bool current() => !_disposed && generation == _generation;

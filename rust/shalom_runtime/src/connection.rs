@@ -90,6 +90,14 @@ fn overlay<S>(stored: &mut CacheRecord<S>, page: CacheRecord<S>, keep: &[&str]) 
     }
 }
 
+/// A page that lists a node twice lists it once, where it is first.
+pub(crate) fn dedup_edges<S>(page: &mut CacheRecord<S>) {
+    if let Some(CacheValue::List(edges)) = page.get_mut(EDGES) {
+        let mut seen = std::collections::HashSet::new();
+        edges.retain(|edge| edge_node(edge).is_none_or(|node| seen.insert(node.to_owned())));
+    }
+}
+
 /// Like any embedded object, an edge written over a stored one keeps the
 /// fields that the writing operation does not select.
 pub(crate) fn keep_unselected<S: Clone>(edge: &mut CacheValue<S>, stored: &CacheValue<S>) {

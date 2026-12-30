@@ -687,9 +687,12 @@ impl<S: ShalomCacheValue> Normalizer<'_, S> {
         self.pending_refs
             .extend(page_refs.into_iter().filter(|(key, _)| !inside(key)));
         let after = argument_json(selection, "after", self.variables);
-        let page = page
+        let mut page = page
             .remove(field_cache_key)
             .expect("the normalized field was written");
+        if let CacheValue::Object(page) = &mut page {
+            crate::connection::dedup_edges(page);
+        }
         let (merged, changed) = match (cached_value, page) {
             (Some(CacheValue::Object(stored)), CacheValue::Object(page)) => {
                 let merged = crate::connection::merge_page(stored, page, &after);

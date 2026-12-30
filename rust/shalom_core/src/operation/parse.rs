@@ -746,6 +746,7 @@ pub(crate) fn selection_set_uses_connection(
 fn validate_connection_fields(
     schema: &Schema,
     op: &apollo_executable::Operation,
+    fragments: &Fragments,
 ) -> anyhow::Result<Option<OperationConnection>> {
     const PLACEMENT: &str = "@connection is only supported on a root field of a query";
     let mut found = None;
@@ -785,7 +786,8 @@ fn validate_connection_fields(
                         .flat_map(|directive| &directive.arguments)
                         .map(|argument| value_uses(&argument.value, variable))
                         .sum();
-                    variable_uses(&op.selection_set, variable) + in_operation_directives
+                    in_operation_directives
+                        + variable_uses(&op.selection_set, variable, fragments, &mut HashSet::new())
                 };
                 anyhow::ensure!(
                     uses(after) == 1,
@@ -813,21 +815,46 @@ fn validate_connection_fields(
     if found.is_some() {
         // The generated data class has these static methods next to a field
         // for every root selection.
-        for selection in &op.selection_set.selections {
-            if let apollo_executable::Selection::Field(field) = selection {
-                let name = field.response_key().as_str();
-                anyhow::ensure!(
-                    !CONNECTION_HELPERS.contains(&name),
-                    "a @connection query cannot select a root field named `{name}`, \
-                     which is a method of its generated data class; use another alias"
-                );
-            }
+        for name in root_response_keys(&op.selection_set, fragments) {
+            anyhow::ensure!(
+                !CONNECTION_HELPERS.contains(&name.as_str()),
+                "a @connection query cannot select a root field named `{name}`, \
+                 which is a method of its generated data class; use another alias"
+            );
         }
     }
     Ok(found)
 }
 
 const CONNECTION_HELPERS: [&str; 2] = ["insertEdgeInto", "removeNodeFrom"];
+
+type Fragments = apollo_compiler::collections::IndexMap<
+    apollo_compiler::Name,
+    Node<apollo_executable::Fragment>,
+>;
+
+/// The names of the root fields, also those selected through fragments.
+fn root_response_keys(
+    selection_set: &apollo_executable::SelectionSet,
+    fragments: &Fragments,
+) -> Vec<String> {
+    selection_set
+        .selections
+        .iter()
+        .flat_map(|selection| match selection {
+            apollo_executable::Selection::Field(field) => {
+                vec![field.response_key().to_string()]
+            }
+            apollo_executable::Selection::InlineFragment(inline) => {
+                root_response_keys(&inline.selection_set, fragments)
+            }
+            apollo_executable::Selection::FragmentSpread(spread) => fragments
+                .get(&spread.fragment_name)
+                .map(|fragment| root_response_keys(&fragment.selection_set, fragments))
+                .unwrap_or_default(),
+        })
+        .collect()
+}
 
 fn value_uses(value: &apollo_executable::Value, variable: &str) -> usize {
     match value {
@@ -843,8 +870,14 @@ fn value_uses(value: &apollo_executable::Value, variable: &str) -> usize {
     }
 }
 
-/// How often the operation's own selections pass `variable`.
-fn variable_uses(selection_set: &apollo_executable::SelectionSet, variable: &str) -> usize {
+/// How often the selections and the fragments they spread pass `variable`.
+/// A fragment is counted once however often it is spread.
+fn variable_uses(
+    selection_set: &apollo_executable::SelectionSet,
+    variable: &str,
+    fragments: &Fragments,
+    visited: &mut HashSet<String>,
+) -> usize {
     let arguments = |arguments: &[Node<apollo_compiler::ast::Argument>]| -> usize {
         arguments
             .iter()
@@ -864,12 +897,22 @@ fn variable_uses(selection_set: &apollo_executable::SelectionSet, variable: &str
             apollo_executable::Selection::Field(field) => {
                 arguments(&field.arguments)
                     + directives(&field.directives)
-                    + variable_uses(&field.selection_set, variable)
+                    + variable_uses(&field.selection_set, variable, fragments, visited)
             }
             apollo_executable::Selection::InlineFragment(inline) => {
-                directives(&inline.directives) + variable_uses(&inline.selection_set, variable)
+                directives(&inline.directives)
+                    + variable_uses(&inline.selection_set, variable, fragments, visited)
             }
-            apollo_executable::Selection::FragmentSpread(spread) => directives(&spread.directives),
+            apollo_executable::Selection::FragmentSpread(spread) => {
+                let inside = match fragments.get(&spread.fragment_name) {
+                    Some(fragment) if visited.insert(spread.fragment_name.to_string()) => {
+                        directives(&fragment.directives)
+                            + variable_uses(&fragment.selection_set, variable, fragments, visited)
+                    }
+                    _ => 0,
+                };
+                directives(&spread.directives) + inside
+            }
         })
         .sum()
 }
@@ -1018,11 +1061,12 @@ fn parse_operation(
     operation_name: String,
     file_path: PathBuf,
     fragment_sdls: Vec<String>,
+    fragments: &Fragments,
 ) -> anyhow::Result<SharedOpCtx> {
     let schema = &global_ctx.schema_ctx.schema;
     let uses_connection = selection_set_uses_connection(schema, &op.selection_set);
     let connection = if uses_connection {
-        validate_connection_fields(schema, &op)?
+        validate_connection_fields(schema, &op, fragments)?
     } else {
         None
     };
@@ -1182,6 +1226,7 @@ pub(crate) fn parse_document_impl(
                 name,
                 doc_path.clone(),
                 network_fragment_sdls.clone(),
+                &doc_orig.fragments,
             )?,
         );
     }

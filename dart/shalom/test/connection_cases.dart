@@ -404,6 +404,37 @@ void connectionCases() {
   });
 
   test(
+    'a next page asked for after the list was replaced is requested',
+    () async {
+      final sites = _Sites();
+      sites.observe();
+      await sites.respond(0, _sitesPage(['1', '2'], hasNext: true));
+      final stale = sites.nextPage();
+      await sites.link.waitForCalls(2);
+      // The list is replaced while that request is pending.
+      await sites.client.writeJsonOperation(
+        name: 'Sites',
+        variables: {'filter': 'a', 'first': 2},
+        data: {
+          'sites': {
+            'totalCount': 2,
+            'pageInfo': {'hasNextPage': true, 'endCursor': 'c8'},
+            'edges': [_siteEdge('7'), _siteEdge('8')],
+          },
+        },
+      );
+      final current = sites.nextPage();
+      await sites.link.waitForCalls(3);
+      expect(sites.link.calls[2].variables['after'], 'c8');
+      await sites.respond(1, _sitesPage(['3', '4'], hasNext: false));
+      await sites.respond(2, _sitesPage(['9'], hasNext: false));
+      await stale;
+      expect(_loaded(await current), isTrue);
+      expect(sites.lists.last, ['7', '8', '9']);
+    },
+  );
+
+  test(
     'next-page calls that select other data do not share a request',
     () async {
       final link = _ControlledLink();
