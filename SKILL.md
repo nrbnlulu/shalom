@@ -261,10 +261,14 @@ The widget keeps an active observer for as long as it's in the tree, so GC won't
 
 ## Retry And Auto-Refetch
 
-Generated query/subscription widgets (and `ShalomRuntimeClient.request`) accept two independent, orthogonal knobs for resilience:
+Generated query/subscription widgets (and `ShalomRuntimeClient.request`) accept two knobs for resilience:
 
-- `retryDelay` (a `RetryDelay`) — if the link reports a transport error (e.g. a dropped connection), the error is always emitted on the stream immediately, and if `retryDelay` resolves to a delay, the whole operation is re-issued after it. Defaults to `RetryDelay.inherit()`, which uses the runtime's global default (`runtimeConfig(defaultRetryDelay: ...)`); `RetryDelay.disabled()` turns it off for one call; `RetryDelay.after(duration)` overrides the delay per call. A GraphQL-level error is terminal and never retried — only transport errors are. `ShalomRuntimeClient.mutate` defaults to `RetryDelay.disabled()` since blindly re-sending a mutation after a network blip can duplicate a side effect; opt in explicitly if the mutation is known to be idempotent.
-- `autoRefetch` (a `Duration?`) — independent of any error, re-issues the operation on a plain timer as long as it's still observed. Only meaningful for queries (subscriptions stay open on their own; polling a mutation on a timer doesn't make sense). `null` (the default) means no polling.
+- `retryDelay` (a `RetryDelay`) — if the link reports a transport error (e.g. a dropped connection), the error is always emitted on the stream immediately, and if `retryDelay` resolves to a delay, the whole operation is re-issued after it. Defaults to `RetryDelay.inherit()`, which uses the runtime's global default (`runtimeConfig(defaultRetryDelay: ...)`); `RetryDelay.disabled()` turns it off for one call; `RetryDelay.after(duration)` overrides the delay per call. A GraphQL-level error or a response that cannot be normalized is never retried — only transport errors are. `ShalomRuntimeClient.mutate` defaults to `RetryDelay.disabled()` since blindly re-sending a mutation after a network blip can duplicate a side effect; opt in explicitly if the mutation is known to be idempotent.
+- `autoRefetch` (a `Duration?`) — re-issues a query on a plain timer as long as it's still observed: each time a request finishes, the next one is sent after the interval. That includes a request that failed. A GraphQL error, a transport error or a response that cannot be normalized is emitted once, and the query is requested again after the interval, so a poll that fails does not end the polling. Only meaningful for queries (subscriptions stay open on their own; polling a mutation on a timer doesn't make sense). `null` (the default) means no polling.
+
+The two combine as follows for a query that sets both: after a transport error the next request is sent after `retryDelay` instead of the `autoRefetch` interval (one request, not two); after a GraphQL error or a normalization failure, which `retryDelay` does not cover, it is sent after the `autoRefetch` interval. Without `autoRefetch`, a failed request is only sent again by `retryDelay` (transport errors) or by evicting the operation.
+
+The first data after a failed request is always delivered, also when it equals the data received before the failure, so a widget showing the error returns to `buildData`. While polls keep succeeding, a result equal to the previous one is not delivered again.
 
 ```dart
 AlbumsPage(

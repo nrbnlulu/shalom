@@ -498,8 +498,19 @@ impl ShalomRuntime {
     /// If the link's stream ends cleanly (no transport error — typically a
     /// one-shot query/mutation over HTTP) and `refetch_interval` is set, the
     /// request is re-issued after the interval, as long as the subscription
-    /// is still observed. This is a plain polling refetch, independent of any
-    /// error handling; it's only meaningful for queries.
+    /// is still observed. This is a plain polling refetch; it's only
+    /// meaningful for queries.
+    ///
+    /// A failed attempt ends the polling here: after a GraphQL-level error, a
+    /// normalization failure, or a transport error without `retry_delay`, no
+    /// timer is armed and `refetch_interval` is not applied again. A query
+    /// then waits until [`Self::evict_operation`] re-issues it.
+    ///
+    /// The Dart client does not call this function. `dart/shalom` uses
+    /// [`crate::CacheRegistry`] only and issues requests, retries and polling
+    /// refetches itself (`_observeOwner` in `opaque_client.dart`), where a
+    /// query observed with `autoRefetch` is requested again after the
+    /// interval also when the attempt failed.
     pub fn execute_operation(
         &self,
         op_ctx: SharedOpCtx,
