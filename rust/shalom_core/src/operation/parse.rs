@@ -27,35 +27,21 @@ fn full_path_name(this_name: &String, parent_path: &String) -> String {
     format!("{}_{}", parent_path, this_name)
 }
 
-/// Parse an inline value into a structured ArgumentValue representation
-pub(crate) fn parse_inline_value<T>(
-    ctx: &T,
+/// Parse an argument value into a structured ArgumentValue representation
+pub(crate) fn parse_inline_value(
     value: &apollo_executable::Value,
-) -> crate::operation::types::ArgumentValue
-where
-    T: ExecutableContext,
-{
+) -> crate::operation::types::ArgumentValue {
     use crate::operation::types::{ArgumentValue, InlineValueArg};
     use indexmap::IndexMap;
 
     match value {
-        apollo_executable::Value::Variable(var_name) => {
-            // Variable reference inside an inline object - look it up and create VariableUse
-            if let Some(op_var) = ctx.get_variable(var_name) {
-                ArgumentValue::VariableUse(op_var.clone())
-            } else {
-                // Fallback if variable not found (shouldn't happen in valid GraphQL)
-                ArgumentValue::InlineValue {
-                    value: InlineValueArg::Scalar {
-                        value: format!("${}", var_name),
-                    },
-                }
-            }
-        }
+        apollo_executable::Value::Variable(var_name) => ArgumentValue::VariableUse {
+            name: var_name.to_string(),
+        },
         apollo_executable::Value::Object(obj) => {
             let mut fields = IndexMap::new();
             for (key, val) in obj.iter() {
-                let parsed_val = parse_inline_value(ctx, val);
+                let parsed_val = parse_inline_value(val);
                 fields.insert(key.to_string(), Box::new(parsed_val));
             }
             ArgumentValue::InlineValue {
@@ -66,10 +52,8 @@ where
             }
         }
         apollo_executable::Value::List(list) => {
-            let items: Vec<ArgumentValue> = list
-                .iter()
-                .map(|item| parse_inline_value(ctx, item))
-                .collect();
+            let items: Vec<ArgumentValue> =
+                list.iter().map(|item| parse_inline_value(item)).collect();
             ArgumentValue::InlineValue {
                 value: InlineValueArg::List {
                     items,
@@ -93,40 +77,29 @@ where
     }
 }
 
-pub(crate) fn parse_field_arguments<T>(
-    ctx: &T,
+pub(crate) fn parse_field_arguments(
     field: &apollo_executable::Field,
-) -> Vec<crate::operation::types::FieldArgument>
-where
-    T: ExecutableContext,
-{
+) -> Vec<crate::operation::types::FieldArgument> {
+    use crate::operation::types::ArgumentValue;
+
     field
         .arguments
         .iter()
-        .map(|arg| match arg.value.as_ref() {
-            apollo_executable::Value::Variable(var_name) => {
-                let op_var = ctx.get_variable(var_name).unwrap().clone();
-                let value = crate::operation::types::ArgumentValue::VariableUse(op_var.clone());
-                FieldArgument {
-                    name: arg.name.to_string(),
-                    value,
-                    default_value: op_var.default_value.map(|v| v.to_string()),
-                }
-            }
-            _ => {
-                let arg_def = field
+        .map(|arg| {
+            let value = parse_inline_value(arg.value.as_ref());
+            let default_value = match value {
+                ArgumentValue::VariableUse { .. } => None,
+                ArgumentValue::InlineValue { .. } => field
                     .definition
                     .arguments
                     .iter()
-                    .find(|a| a.name == arg.name);
-                // Parse inline value with structured representation
-                let inline_val = parse_inline_value(ctx, arg.value.as_ref());
-                FieldArgument {
-                    name: arg.name.to_string(),
-                    value: inline_val,
-                    default_value: arg_def
-                        .and_then(|def| def.default_value.as_ref().map(|v| v.to_string())),
-                }
+                    .find(|a| a.name == arg.name)
+                    .and_then(|def| def.default_value.as_ref().map(|v| v.to_string())),
+            };
+            FieldArgument {
+                name: arg.name.to_string(),
+                value,
+                default_value,
             }
         })
         .collect()
@@ -163,7 +136,7 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
                 .as_deref()
                 .map(|s| s.to_string());
             let field_path = full_path_name(&f_name, path);
-            let args = parse_field_arguments(ctx, field);
+            let args = parse_field_arguments(field);
             let selection_common = FieldSelectionCommon {
                 name: f_name,
                 schema_name: field.alias.as_ref().map(|_| field.name.to_string()),
@@ -233,18 +206,13 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
             }
         }
         apollo_executable::Selection::InlineFragment(inline_fragment) => {
-            let is_on_self = inline_fragment
+            // Without a type condition the fragment applies to the enclosing type.
+            let type_condition = inline_fragment
                 .type_condition
                 .as_ref()
-                .is_none_or(|t| t.to_string() == obj_like.schema_typename);
-            let type_condition = inline_fragment.type_condition.as_ref().unwrap().to_string();
+                .filter(|t| t.as_str() != obj_like.schema_typename);
 
-            if is_on_self {
-                // just spread the selections in here.
-                for selection in &inline_fragment.selection_set.selections {
-                    parse_selection(ctx, global_ctx, path, obj_like, selection, &None)
-                }
-            } else {
+            if let Some(type_condition) = type_condition {
                 let type_condition = type_condition.to_string();
 
                 let conditioned_path = format!("{}__{}", path, type_condition);
@@ -256,6 +224,11 @@ pub(crate) fn parse_selection<T: ExecutableContext>(
                     &inline_fragment.selection_set,
                 );
                 obj_like.merge(typed_obj);
+            } else {
+                // just spread the selections in here.
+                for selection in &inline_fragment.selection_set.selections {
+                    parse_selection(ctx, global_ctx, path, obj_like, selection, &None)
+                }
             }
         }
     }
@@ -835,6 +808,8 @@ pub(crate) fn parse_document_impl(
     let combined_doc = parser
         .parse_executable(&schema, &combined, doc_path)
         .map_err(|e| anyhow::anyhow!("Failed to parse combined document: {}", e))?;
+    // Validation reports the same mistake, without naming the operation.
+    super::variables::ensure_declared(&combined_doc)?;
     let doc_orig = combined_doc
         .validate(&schema)
         .map_err(|e| anyhow::anyhow!("Failed to validate document: {}", e))?;

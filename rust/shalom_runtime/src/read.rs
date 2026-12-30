@@ -17,8 +17,8 @@ use crate::read_memo::ListIndex;
 use crate::read_memo::{ItemKey, ItemSources, Items, KeepOutput, Memoized, ReadMemo};
 use crate::ref_tracking::RefTracker;
 use crate::selection::{
-    SelectionPlans, field_cache_key, field_path_segment, resolve_multitype_selections,
-    resolve_object_selections,
+    SelectionPlans, field_cache_key, field_path_segment, operation_variables,
+    resolve_multitype_selections, resolve_object_selections,
 };
 
 #[derive(Debug, Clone)]
@@ -683,7 +683,12 @@ impl CacheRegistry {
         let SelectionKind::Object(obj) = &list.of_kind else {
             return None;
         };
-        let key = field_cache_key(field.schema_field_name(), &field.arguments, variables);
+        let resolved = operation_variables(&op, variables);
+        let key = field_cache_key(
+            field.schema_field_name(),
+            &field.arguments,
+            resolved.as_deref(),
+        );
         let CacheValue::List(items) = cache.get("ROOT_QUERY")?.get(&key)? else {
             return None;
         };
@@ -733,6 +738,7 @@ impl CacheRegistry {
             selection,
             generation: self.cache_generation(),
             variables: variables.cloned(),
+            resolved_variables: resolved.map(|resolved| resolved.into_owned()),
             rows: Default::default(),
             sources: Vec::with_capacity(items.len()),
         };
@@ -781,7 +787,12 @@ impl CacheRegistry {
             return Ok(None);
         }
         plans.bind_registry(&self.cache_generation);
-        let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
+        let reader = CacheReader::with_output(
+            self.global_ctx(),
+            cache,
+            index.resolved_variables.as_ref(),
+            output,
+        );
         let mut replacements = Vec::with_capacity(positions.len());
         for i in positions {
             let mut refs = RefTracker::default();

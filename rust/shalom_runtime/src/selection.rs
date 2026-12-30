@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -10,8 +11,9 @@ use serde_json::{Map, Value};
 
 use shalom_core::{
     context::SharedShalomGlobalContext,
-    operation::types::{
-        ArgumentValue, FieldArgument, FieldSelection, InlineValueArg, SelectionKind,
+    operation::{
+        context::OperationContext,
+        types::{ArgumentValue, FieldArgument, FieldSelection, InlineValueArg, SelectionKind},
     },
 };
 
@@ -234,20 +236,35 @@ pub fn field_path_segment(
     field_cache_key(field_name, args, vars)
 }
 
+/// The variables that the selections of `op`, and of the fragments it
+/// spreads, are resolved with: the ones passed, and the declared default of
+/// every one that was omitted.
+pub fn operation_variables<'a>(
+    op: &OperationContext,
+    variables: Option<&'a Map<String, Value>>,
+) -> Option<Cow<'a, Map<String, Value>>> {
+    let defaults = op.variable_defaults();
+    let passed = |name: &String| variables.is_some_and(|variables| variables.contains_key(name));
+    if defaults.keys().all(passed) {
+        return variables.map(Cow::Borrowed);
+    }
+    let mut resolved = variables.cloned().unwrap_or_default();
+    for (name, default) in defaults {
+        if !resolved.contains_key(name) {
+            resolved.insert(name.clone(), default.clone());
+        }
+    }
+    Some(Cow::Owned(resolved))
+}
+
 fn arg_value_to_json(arg_value: &ArgumentValue, vars: Option<&Map<String, Value>>) -> Value {
     match arg_value {
-        ArgumentValue::VariableUse(var) => {
-            let name = var.common.name.as_str();
-            if let Some(vars) = vars
-                && let Some(val) = vars.get(name)
-            {
-                return val.clone();
-            }
-            if let Some(default) = &var.default_value {
-                return serde_json::from_str::<Value>(&default.to_string()).unwrap_or(Value::Null);
-            }
-            Value::Null
-        }
+        // An omitted variable was already replaced by its default, see
+        // `operation_variables`.
+        ArgumentValue::VariableUse { name } => vars
+            .and_then(|vars| vars.get(name.as_str()))
+            .cloned()
+            .unwrap_or(Value::Null),
         ArgumentValue::InlineValue { value } => match value {
             InlineValueArg::Scalar { value } => {
                 serde_json::from_str::<Value>(value).unwrap_or(Value::String(value.clone()))

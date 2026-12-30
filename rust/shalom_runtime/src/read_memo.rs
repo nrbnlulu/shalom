@@ -72,6 +72,8 @@ pub struct ListIndex {
     pub(crate) selection: shalom_core::operation::types::FieldSelection,
     pub(crate) generation: u64,
     pub(crate) variables: Option<Map<String, Value>>,
+    /// `variables` with the operation's defaults, as its rows are read with.
+    pub(crate) resolved_variables: Option<Map<String, Value>>,
     pub(crate) rows: HashMap<String, Vec<usize>>,
     pub(crate) sources: Vec<Rc<ItemSources>>,
 }

@@ -26,7 +26,9 @@ use crate::read::CacheReader;
 use crate::sansio_protocols::{
     GraphQLLink, GraphQLResponse, OperationType as LinkOperationType, Request,
 };
-use crate::selection::{field_cache_key, field_path_segment, resolve_object_selections};
+use crate::selection::{
+    field_cache_key, field_path_segment, operation_variables, resolve_object_selections,
+};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -1299,15 +1301,16 @@ impl ShalomRuntime {
             let mut cache = cache.lock();
             if let Some(record) = cache.get_mut(root_key) {
                 for vars in &variable_sets {
+                    let vars = operation_variables(&op_ctx, vars.as_ref());
                     for selection in &selections {
                         let field_name = selection.schema_field_name();
                         if field_name == "__typename" {
                             continue;
                         }
                         let cache_key =
-                            field_cache_key(field_name, &selection.arguments, vars.as_ref());
+                            field_cache_key(field_name, &selection.arguments, vars.as_deref());
                         let field_segment =
-                            field_path_segment(field_name, &selection.arguments, vars.as_ref());
+                            field_path_segment(field_name, &selection.arguments, vars.as_deref());
                         if record.remove(&cache_key).is_some() {
                             changed.insert(format!("{root_key}.{field_segment}"));
                         }
@@ -1584,7 +1587,8 @@ impl ShalomRuntime {
     ) -> anyhow::Result<crate::read::ReadResult> {
         let cache = self.cache();
         let cache_guard = cache.lock();
-        let reader = CacheReader::new(self.engine.global_ctx(), &cache_guard, variables);
+        let variables = operation_variables(op_ctx, variables);
+        let reader = CacheReader::new(self.engine.global_ctx(), &cache_guard, variables.as_deref());
         reader.read_operation(op_ctx)
     }
 

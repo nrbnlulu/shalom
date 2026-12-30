@@ -12,10 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     context::ShalomGlobalContext,
-    operation::{
-        context::OperationVariable,
-        fragments::{FragName, InlineFragment},
-    },
+    operation::fragments::{FragName, InlineFragment},
     schema::types::{EnumType, GraphQLAny, InterfaceType, ScalarType, UnionType},
 };
 
@@ -43,8 +40,10 @@ pub struct FieldSelectionCommon {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum ArgumentValue {
-    // usage of operation variable
-    VariableUse(OperationVariable),
+    /// A variable of the operation the selection is executed with. Only its
+    /// name is kept: a fragment is parsed once and can be spread by operations
+    /// that declare the variable with different types and defaults.
+    VariableUse { name: String },
     InlineValue {
         #[serde(flatten)]
         value: InlineValueArg,
@@ -74,6 +73,7 @@ pub enum InlineValueArg {
 pub struct FieldArgument {
     pub name: String,
     pub value: ArgumentValue,
+    /// Default of the schema argument. `None` when a variable is passed.
     pub default_value: Option<String>,
 }
 

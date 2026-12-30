@@ -170,6 +170,9 @@ pub struct OperationContext {
     /// Use `query` for transport: its operation and fragments are network-safe.
     pub op_sdl: String,
     variables: HashMap<String, OperationVariable>,
+    /// The declared default of each variable that has one, as JSON.
+    #[serde(skip_serializing)]
+    variable_defaults: serde_json::Map<String, serde_json::Value>,
     pub typedefs: TypeDefs,
     root_type: Option<ObjectLikeCommon>,
     op_ty: OperationType,
@@ -197,6 +200,7 @@ impl OperationContext {
             query,
             op_sdl,
             variables: HashMap::new(),
+            variable_defaults: serde_json::Map::new(),
             typedefs: TypeDefs::new(),
             root_type: None,
             op_ty,
@@ -222,10 +226,24 @@ impl OperationContext {
     }
 
     pub fn add_variable(&mut self, name: String, variable: OperationVariable) {
+        if let Some(default) = &variable.default_value
+            && !self.variables.contains_key(&name)
+        {
+            let default = serde_json::from_str(&default.to_string()).unwrap_or_default();
+            self.variable_defaults.insert(name.clone(), default);
+        }
         self.variables.entry(name).or_insert(variable);
     }
     pub fn get_variable(&self, name: &str) -> Option<&OperationVariable> {
         self.variables.get(name)
+    }
+    pub fn variables(&self) -> &HashMap<String, OperationVariable> {
+        &self.variables
+    }
+    /// What the server uses for a variable that a request omits. A field
+    /// argument bound to such a variable is cached under this value.
+    pub fn variable_defaults(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.variable_defaults
     }
 }
 

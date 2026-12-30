@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -50,6 +51,10 @@ pub struct FragmentContext {
     pub root_type: Option<ObjectLikeCommon>,
     pub type_condition: String,
     pub observe: bool,
+    /// Operation variables that this fragment, or a fragment it spreads,
+    /// passes to a field argument. Their values are part of the cache keys
+    /// the fragment is read and written with.
+    pub argument_variables: BTreeSet<String>,
 }
 pub type SharedFragmentContext = Arc<FragmentContext>;
 
@@ -70,6 +75,7 @@ impl FragmentContext {
             root_type: None,
             type_condition,
             observe,
+            argument_variables: BTreeSet::new(),
         }
     }
 
@@ -151,6 +157,25 @@ pub(crate) fn parse_fragment(
         "unwrap",
     );
     fragment_ctx.network_sdl = network_fragment.to_string();
+
+    let argument_variables =
+        super::variables::argument_variables(global_ctx, &fragment.selection_set);
+    // An observed fragment is read at its entity, where no operation and so
+    // no value for the variable is known.
+    if let Some((variable, through)) = argument_variables.iter().next()
+        && fragment_ctx.observe
+    {
+        let through = through
+            .as_ref()
+            .map(|spread| format!(" (through fragment `{spread}`)"))
+            .unwrap_or_default();
+        anyhow::bail!(
+            "fragment `{}` is observed and is read without the variables of an operation, \
+             so it cannot pass `${variable}` to a field argument{through}",
+            fragment_ctx.name
+        );
+    }
+    fragment_ctx.argument_variables = argument_variables.into_keys().collect();
 
     let selection_set = &fragment.selection_set;
     let type_name = fragment.type_condition();

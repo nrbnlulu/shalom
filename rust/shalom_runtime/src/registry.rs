@@ -3,7 +3,7 @@
 use crate::{
     cache::NormalizedCache,
     read::CacheReader,
-    selection::{field_cache_key, resolve_object_selections},
+    selection::{field_cache_key, operation_variables, resolve_object_selections},
 };
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
@@ -16,6 +16,7 @@ use shalom_core::{
     },
 };
 use std::{
+    borrow::Cow,
     collections::HashSet,
     path::PathBuf,
     sync::{
@@ -101,6 +102,20 @@ impl CacheRegistry {
         Ok(replaced_fragment)
     }
 
+    /// The variables a read or write of `name` resolves field arguments with.
+    /// A fragment read at an anchor has no operation, so nothing to add.
+    fn resolved_variables<'a>(
+        &self,
+        name: &str,
+        anchor: Option<&str>,
+        variables: Option<&'a Map<String, Value>>,
+    ) -> Option<Cow<'a, Map<String, Value>>> {
+        match self.global_ctx().get_operation(name) {
+            Some(op) if anchor.is_none() => operation_variables(&op, variables),
+            _ => variables.map(Cow::Borrowed),
+        }
+    }
+
     /// Replace the GraphQL schema with a freshly parsed one.
     ///
     /// Clears all registered operations and fragments (they will be re-registered
@@ -132,7 +147,9 @@ impl CacheRegistry {
         crate::read::ReadResult<<S::Output<'a> as crate::json_value::JsonOutput<S>>::Value>,
     > {
         plans.bind_registry(&self.cache_generation);
-        let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
+        let variables = self.resolved_variables(op_name, anchor, variables);
+        let reader =
+            CacheReader::with_output(self.global_ctx(), cache, variables.as_deref(), output);
         let mut result = match anchor {
             Some(key) => {
                 reader.read_fragment_with_plans(&self.fragment_by_name(op_name)?, key, plans)
@@ -162,7 +179,9 @@ impl CacheRegistry {
         O: crate::read_memo::KeepOutput<S>,
     {
         plans.bind_registry(&self.cache_generation);
-        let reader = CacheReader::with_output(self.global_ctx(), cache, variables, output);
+        let variables = self.resolved_variables(op_name, anchor, variables);
+        let reader =
+            CacheReader::with_output(self.global_ctx(), cache, variables.as_deref(), output);
         let mut result = match anchor {
             Some(key) => {
                 reader.read_fragment_with_memo(&self.fragment_by_name(op_name)?, key, plans, memo)
@@ -186,6 +205,8 @@ impl CacheRegistry {
     ) -> anyhow::Result<HashSet<String>> {
         plans.bind_registry(&self.cache_generation);
         let ctx = self.global_ctx();
+        let variables = self.resolved_variables(op_name, anchor, variables);
+        let variables = variables.as_deref();
         let (root, selections) = if let Some(key) = anchor {
             let fragment = self.fragment_by_name(op_name)?;
             (key, resolve_object_selections(fragment.get_root(), &ctx))
@@ -223,6 +244,8 @@ impl CacheRegistry {
             matches!(op.op_type(), OperationType::Query),
             "expected a query"
         );
+        let variables = operation_variables(&op, variables);
+        let variables = variables.as_deref();
         let (field, ancestors) = path
             .split_last()
             .ok_or_else(|| anyhow::anyhow!("empty list path"))?;
@@ -282,11 +305,12 @@ impl CacheRegistry {
         plans: &crate::selection::SelectionPlans,
     ) -> anyhow::Result<HashSet<String>> {
         plans.bind_registry(&self.cache_generation);
+        let op = self.operation_by_name(name)?;
         crate::normalization::Normalizer::write_window(
             self.global_ctx(),
             cache,
-            variables,
-            &self.operation_by_name(name)?,
+            operation_variables(&op, variables).as_deref(),
+            &op,
             input,
             range,
             plans,
@@ -307,6 +331,8 @@ impl CacheRegistry {
         variables: Option<&Map<String, Value>>,
     ) -> anyhow::Result<HashSet<String>> {
         let op = self.operation_by_name(name)?;
+        let variables = operation_variables(&op, variables);
+        let variables = variables.as_deref();
         let root = crate::normalization::operation_root(&op);
         let mut changed = HashSet::new();
         if let Some(record) = cache.get_mut(root) {

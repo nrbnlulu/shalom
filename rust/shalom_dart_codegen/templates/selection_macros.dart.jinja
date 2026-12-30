@@ -36,56 +36,6 @@
 {% endif -%}
 {% endmacro %}
 
-{# Recursive macro to serialize ArgumentValue for cache keys #}
-{% macro serialize_argument_value(arg_value) -%}
-    {%- if arg_value.kind == "VariableUse" -%}
-        {%- if op_variables_exist -%}
-            {%- set var_name = arg_value.common.name -%}
-            {%- if arg_value.is_maybe -%}
-${variables.{{var_name}}.isSome() ? (variables!.{{var_name}}.some()?.toString()) : 'None' }
-            {%- else -%}
-                {%- if arg_value.default_value is not none -%}
-${variables.{{var_name}} ?? '{{arg_value.default_value}}'}
-                {%- else -%}
-${variables.{{var_name}} }{% if arg_value.is_optional %} ?? 'null'{% endif %}
-                {%- endif -%}
-            {%- endif -%}
-        {%- else -%}
-null
-        {%- endif -%}
-    {%- elif arg_value.kind == "InlineValue" -%}
-        {%- if arg_value.value_kind == "Object" -%}
-{
-            {%- for field_name, field_value in arg_value.fields | items -%}
-{{field_name}}: {{ serialize_argument_value(field_value) }}{{", " if not loop.last}}
-            {%- endfor -%}
-}
-        {%- elif arg_value.value_kind == "List" -%}
-[
-            {%- for item in arg_value.items -%}
-{{ serialize_argument_value(item) }}{{", " if not loop.last}}
-            {%- endfor -%}
-]
-        {%- elif arg_value.value_kind == "Scalar" -%}
-{{arg_value.value}}
-        {%- elif arg_value.value_kind == "Enum" -%}
-{{arg_value.value}}
-        {%- endif -%}
-    {%- endif -%}
-{%- endmacro %}
-
-{# Macro to generate cache key with arguments #}
-{% macro generate_cache_key_with_args(field_name, arguments) -%}
-{% if arguments | length > 0 -%}
-'''{{field_name}}(
-    {%- for arg in arguments -%}
-{{arg.name}}:{{ serialize_argument_value(arg.value) }}{{", " if not loop.last}}
-    {%- endfor -%})'''
-{%- else -%}
-"{{field_name}}"
-{%- endif -%}
-{% endmacro %}
-
 {# Recursive macro for deserializing selection values from JSON #}
 {% macro _deserialize_selection_from_json_macro(value_symbol, selection, is_optional=false, use_observe=true) -%}
     {% set observe_frag = selection_observe_fragment_name(selection) if use_observe else none %}

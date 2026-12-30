@@ -12,6 +12,7 @@ use shalom_core::operation::fragments::SharedFragmentContext;
 
 use crate::cache::NormalizedCache;
 use crate::normalization::{NormalizationResult, Normalizer};
+use crate::selection::operation_variables;
 
 pub type ExecutionStream = Pin<Box<dyn Stream<Item = ExecutionMessage> + Send>>;
 
@@ -65,7 +66,8 @@ impl ExecutionEngine {
     ) -> anyhow::Result<NormalizationResult> {
         let ctx = self.global_ctx();
         let mut cache = self.cache.lock();
-        Normalizer::new(ctx, &mut cache, variables).normalize_operation(op_ctx, data)
+        let variables = operation_variables(op_ctx, variables);
+        Normalizer::new(ctx, &mut cache, variables.as_deref()).normalize_operation(op_ctx, data)
     }
 
     pub fn normalize_fragment_response(
@@ -90,6 +92,8 @@ impl ExecutionEngine {
     ) -> anyhow::Result<NormalizationResult> {
         let ctx = self.global_ctx();
         let mut cache = self.cache.lock();
-        Normalizer::new_with_snapshot(ctx, &mut cache, variables).normalize_operation(op_ctx, data)
+        let variables = operation_variables(op_ctx, variables);
+        Normalizer::new_with_snapshot(ctx, &mut cache, variables.as_deref())
+            .normalize_operation(op_ctx, data)
     }
 }
