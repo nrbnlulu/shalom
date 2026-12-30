@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tests/fragment/__graphql__/PetWidget.shalom.dart';
 import 'package:flutter_tests/graphql/__graphql__/shalom_init.shalom.dart'
     show registerShalomDefinitions, ShalomProvider;
 import 'package:flutter_tests/query/user_widget.dart';
@@ -98,6 +99,21 @@ class _PlainShelter extends $ShelterSubscription {
   @override
   Widget buildData(BuildContext context, ShelterSubscriptionData data) =>
       Text('animal ${data.shelterAnimals.$__typename}');
+}
+
+class _PlainPet extends $PetWidget {
+  const _PlainPet({required super.ref});
+
+  @override
+  Widget buildLoading(BuildContext context) => const Text('loading');
+
+  @override
+  Widget buildError(BuildContext context, Object error) =>
+      Text('error ${_reason(error)}');
+
+  @override
+  Widget buildData(BuildContext context, PetWidgetData data) =>
+      Text('pet ${data.name}');
 }
 
 /// Opts in and shows exactly what `buildState` receives.
@@ -209,6 +225,25 @@ class _Screen {
   ) async {
     await tester.runAsync(() async => link.answer(response));
     await shows(expected);
+  }
+
+  /// Writes a pet into the cache, as another operation would.
+  Future<void> writePet(String id, String name) => tester.runAsync(
+    () => CacheProxy(client).writeFragment(
+      data: PetWidgetData(id: id, name: name),
+    ),
+  );
+
+  Future<void> deletePet(String id) => tester.runAsync(() => client.delete(id));
+
+  /// Lets a response that should change nothing arrive.
+  Future<void> settle() async {
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
   }
 
   /// Requests the observed query again, as a refresh does.
@@ -330,6 +365,68 @@ void main() {
         await screen.answer(_animal('Dog'), 'Dog');
       });
     });
+
+    testWidgets('fragment: shows what it showed before in every state', (
+      tester,
+    ) async {
+      await run(tester, (screen) async {
+        await screen.writePet('1', 'Rex');
+        await screen.writePet('2', 'Bella');
+        // Nothing in the cache for the ref.
+        await screen.show(_PlainPet(ref: PetWidgetRef.fromId('9')));
+        await screen.settle();
+        expect(screen.text, 'loading');
+        // Data, and a later change of it.
+        await screen.show(_PlainPet(ref: PetWidgetRef.fromId('1')));
+        await screen.shows('pet Rex');
+        await screen.writePet('1', 'Max');
+        await screen.shows('pet Max');
+        // The entity is deleted: the error replaces the data.
+        await screen.deletePet('1');
+        await screen.shows('error entity deleted: Pet:1');
+        // Another ref while an error is shown: the error stays.
+        await screen.show(_PlainPet(ref: PetWidgetRef.fromId('9')));
+        await screen.settle();
+        expect(screen.text, 'error entity deleted: Pet:1');
+        await screen.show(_PlainPet(ref: PetWidgetRef.fromId('2')));
+        await screen.shows('pet Bella');
+        // Another ref while data is shown: the data of the other ref stays.
+        await screen.show(_PlainPet(ref: PetWidgetRef.fromId('9')));
+        await screen.settle();
+        expect(screen.text, 'pet Bella');
+      });
+    });
+
+    testWidgets(
+      'fragment scope: three callbacks, with and without errorBuilder',
+      (tester) async {
+        await run(tester, (screen) async {
+          await screen.writePet('1', 'Rex');
+          Widget data(BuildContext context, PetWidgetData pet) =>
+              Text('pet ${pet.name}');
+          Widget scopes(String id) => Column(
+            children: [
+              PetWidgetScope(ref: PetWidgetRef.fromId(id), builder: data),
+              PetWidgetScope(
+                ref: PetWidgetRef.fromId(id),
+                builder: data,
+                loadingBuilder: (_) => const Text('loading'),
+                errorBuilder: (_, error) => Text('error ${_reason(error)}'),
+              ),
+            ],
+          );
+          // Without a loadingBuilder the first scope builds nothing.
+          await screen.show(scopes('9'));
+          await screen.settle();
+          expect(screen.text, 'loading');
+          await screen.show(scopes('1'));
+          await screen.shows('pet Rex | pet Rex');
+          // Without an errorBuilder the first scope keeps building the data.
+          await screen.deletePet('1');
+          await screen.shows('pet Rex | error entity deleted: Pet:1');
+        });
+      },
+    );
   });
 
   group('buildState receives', () {
